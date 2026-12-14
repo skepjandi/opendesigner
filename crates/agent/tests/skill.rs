@@ -18,7 +18,10 @@ fn snapshot(root: &Path) -> BTreeMap<String, Vec<u8>> {
                 walk(base, &p, out);
             } else {
                 out.insert(
-                    p.strip_prefix(base).unwrap().display().to_string(),
+                    p.strip_prefix(base)
+                        .unwrap()
+                        .to_string_lossy()
+                        .replace('\\', "/"),
                     fs::read(&p).unwrap(),
                 );
             }
@@ -272,7 +275,7 @@ fn unknown_targets_and_unsafe_names_are_rejected() {
     let home = home_with_agents();
     assert!(skill::install(home.path(), &["cursor"], false).is_err());
     assert!(skill::uninstall(home.path(), &["nope"]).is_err());
-    assert_eq!(skill::TARGETS.len(), 3);
+    assert_eq!(skill::TARGETS.len(), 4);
     for t in skill::TARGETS {
         assert!(!t.skills_dir.contains(".."));
         assert!(t.source.starts_with("https://"));
@@ -308,4 +311,106 @@ fn an_update_removes_files_an_older_version_wrote_and_the_current_one_does_not()
             .contains(&Action::Removed("references/old.md".into()))
     );
     assert!(!old.exists());
+}
+
+#[test]
+fn antigravity_target_detects_installs_isolates_and_uninstalls() {
+    // Only .claude / .codex must not trigger antigravity detection
+    let claude_only = home_with_agents();
+    let plan_no_agy = skill::plan(claude_only.path()).unwrap();
+    let agy_no = plan_no_agy
+        .iter()
+        .find(|p| p.target.id == "antigravity")
+        .unwrap();
+    assert!(!agy_no.detected);
+
+    // Each of the three detect folders triggers detection
+    for marker in [
+        ".gemini/antigravity",
+        ".gemini/antigravity-cli",
+        ".gemini/config",
+    ] {
+        let h = tempfile::tempdir().unwrap();
+        fs::create_dir_all(h.path().join(marker)).unwrap();
+        let plan = skill::plan(h.path()).unwrap();
+        let agy = plan.iter().find(|p| p.target.id == "antigravity").unwrap();
+        assert!(agy.detected, "{marker} should detect antigravity");
+        assert_eq!(agy.dir, h.path().join(".gemini/config/skills/opendesigner"));
+    }
+
+    // Full install + isolation + idempotency + foreign folder + uninstall round trip
+    let home = tempfile::tempdir().unwrap();
+    fs::create_dir_all(home.path().join(".gemini/antigravity")).unwrap();
+    fs::create_dir_all(home.path().join(".gemini/config")).unwrap();
+    fs::create_dir_all(home.path().join(".gemini/antigravity-cli")).unwrap();
+    fs::write(
+        home.path().join(".gemini/config/mcp_config.json"),
+        "{\"mcpServers\":{}}",
+    )
+    .unwrap();
+    fs::write(
+        home.path().join(".gemini/antigravity-cli/settings.json"),
+        "{\"keep\":true}",
+    )
+    .unwrap();
+
+    let before = snapshot(home.path());
+    let plan = skill::plan(home.path()).unwrap();
+    assert_eq!(snapshot(home.path()), before, "planning writes nothing");
+    let agy = plan.iter().find(|p| p.target.id == "antigravity").unwrap();
+    assert!(agy.detected);
+    assert_eq!(agy.state, State::NotInstalled);
+
+    let reports = skill::install(home.path(), &["antigravity"], false).unwrap();
+    assert_eq!(reports.len(), 1);
+    let after = snapshot(home.path());
+    for (path, bytes) in &before {
+        assert_eq!(after.get(path), Some(bytes), "{path} must be untouched");
+    }
+    let added: Vec<&String> = after.keys().filter(|k| !before.contains_key(*k)).collect();
+    assert!(!added.is_empty());
+    for path in &added {
+        assert!(
+            path.starts_with(".gemini/config/skills/opendesigner/"),
+            "unexpected write: {path}"
+        );
+    }
+    assert!(
+        home.path()
+            .join(".gemini/config/skills/opendesigner/SKILL.md")
+            .exists()
+    );
+
+    let again = skill::install(home.path(), &["antigravity"], false).unwrap();
+    assert!(
+        again[0]
+            .actions
+            .iter()
+            .all(|a| matches!(a, Action::Unchanged(_)))
+    );
+    assert_eq!(snapshot(home.path()), after);
+
+    let removed = skill::uninstall(home.path(), &["antigravity"]).unwrap();
+    assert_eq!(removed.len(), 1);
+    assert_eq!(snapshot(home.path()), before);
+    assert!(
+        !home
+            .path()
+            .join(".gemini/config/skills/opendesigner")
+            .exists()
+    );
+
+    // Foreign folder is refused without allow_foreign
+    let theirs = home.path().join(".gemini/config/skills/opendesigner");
+    fs::create_dir_all(&theirs).unwrap();
+    fs::write(theirs.join("SKILL.md"), "foreign").unwrap();
+    let err = skill::install(home.path(), &["antigravity"], false).unwrap_err();
+    assert!(
+        err.to_string().contains("not created by OpenDesigner"),
+        "{err}"
+    );
+    assert_eq!(
+        fs::read_to_string(theirs.join("SKILL.md")).unwrap(),
+        "foreign"
+    );
 }

@@ -239,7 +239,7 @@ Item {
                    check(back, "the default text must be untouched by a translation") && check(canvasDrawn(), "the canvas should still render")
         },
         function () {
-            const id = editor.importImage("file://" + folder + "/fixture.png")
+            const id = editor.importImage(folder + "/fixture.png")
             return check(id !== "", "the image was not imported: " + editor.message) &&
                    check(insp().image === "media/fixture.png", "the image node should point at the media copy") &&
                    check(JSON.parse(editor.unrendered).length === 0, "a readable image needs no placeholder")

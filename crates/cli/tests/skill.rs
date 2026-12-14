@@ -34,7 +34,8 @@ fn install_previews_by_default_then_writes_with_yes_and_uninstalls() {
     assert!(preview.status.success());
     let text = out(&preview);
     assert!(
-        text.contains(".claude/skills/opendesigner/SKILL.md"),
+        text.replace('\\', "/")
+            .contains(".claude/skills/opendesigner/SKILL.md"),
         "{text}"
     );
     assert!(text.contains("Nothing written"));
@@ -105,4 +106,74 @@ fn a_foreign_folder_is_refused_and_unknown_targets_fail() {
         "--yes",
     ]));
     assert!(text.contains("No supported agent found"), "{text}");
+}
+
+#[test]
+fn antigravity_cli_skill_status_install_and_uninstall() {
+    let home = tempfile::tempdir().unwrap();
+    let h = home.path().to_str().unwrap();
+    fs::create_dir_all(home.path().join(".gemini/antigravity")).unwrap();
+
+    let status = od(&["skill", "status", "--home", h]);
+    assert!(status.status.success());
+    let text = out(&status);
+    assert!(
+        text.contains("antigravity") && text.contains("agent found"),
+        "{text}"
+    );
+
+    // Preview does not write files
+    let preview = od(&["skill", "install", "--home", h, "--target", "antigravity"]);
+    assert!(preview.status.success());
+    let preview_text = out(&preview);
+    assert!(
+        preview_text.contains("SKILL.md") && preview_text.contains("Nothing written"),
+        "{preview_text}"
+    );
+    assert!(
+        !home
+            .path()
+            .join(".gemini/config/skills/opendesigner")
+            .exists()
+    );
+
+    // Install with --yes writes the skill
+    let installed = od(&[
+        "skill",
+        "install",
+        "--home",
+        h,
+        "--target",
+        "antigravity",
+        "--yes",
+    ]);
+    assert!(
+        installed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&installed.stderr)
+    );
+    let skill_md = fs::read_to_string(
+        home.path()
+            .join(".gemini/config/skills/opendesigner/SKILL.md"),
+    )
+    .unwrap();
+    assert!(skill_md.starts_with("---\nname: opendesigner\n"));
+
+    // Uninstall with --yes removes it cleanly
+    let removed = od(&[
+        "skill",
+        "uninstall",
+        "--home",
+        h,
+        "--target",
+        "antigravity",
+        "--yes",
+    ]);
+    assert!(removed.status.success());
+    assert!(
+        !home
+            .path()
+            .join(".gemini/config/skills/opendesigner")
+            .exists()
+    );
 }

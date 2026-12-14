@@ -505,16 +505,19 @@ fn exports_take_plain_names_and_refuse_links() {
     for bad in ["../x.png", "a/b.png", ".hidden.png", "x.jpg", "x y.png"] {
         assert!(write_export(dir.path(), bad, b"png").is_err(), "{bad}");
     }
-    let linked = tempfile::tempdir().unwrap();
-    let elsewhere = tempfile::tempdir().unwrap();
-    std::os::unix::fs::symlink(elsewhere.path(), linked.path().join("exports")).unwrap();
-    assert!(write_export(linked.path(), "x.png", b"png").is_err());
-    assert!(
-        std::fs::read_dir(elsewhere.path())
-            .unwrap()
-            .next()
-            .is_none()
-    );
+    #[cfg(unix)]
+    {
+        let linked = tempfile::tempdir().unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(elsewhere.path(), linked.path().join("exports")).unwrap();
+        assert!(write_export(linked.path(), "x.png", b"png").is_err());
+        assert!(
+            std::fs::read_dir(elsewhere.path())
+                .unwrap()
+                .next()
+                .is_none()
+        );
+    }
 }
 
 #[test]

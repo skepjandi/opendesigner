@@ -20,9 +20,10 @@ Claude Code:
 /plugin install opendesigner@opendesigner
 ```
 
-Codex reads `.codex-plugin/plugin.json` in this folder; add this repository as a plugin source the way Codex's
-plugin documentation describes. [INFERENCE] Neither flow has been run against a live Claude Code or Codex
-here; the manifests follow the published formats.
+Codex reads `.codex-plugin/plugin.json` and Antigravity CLI reads `.antigravity-plugin/plugin.json`
+in this folder; add this repository as a plugin source the way their plugin documentation describes
+(`agy plugin install` for Antigravity). [INFERENCE] Neither flow has been run against a live Claude
+Code, Codex or Antigravity plugin install here; the manifests follow the published formats.
 
 ## 2. Connect the editor's MCP server (required, and yours to do)
 
@@ -36,6 +37,12 @@ carry it.
 
    ```text
    claude mcp add --transport http opendesigner http://127.0.0.1:<port>/mcp --header "Authorization: Bearer <your token>"
+   ```
+
+   For Antigravity CLI:
+
+   ```text
+   agy mcp add --type http --header "Authorization: Bearer $(cat '<token-file>')" opendesigner http://127.0.0.1:<port>/mcp
    ```
 
    `opendesigner serve-mcp` prints the same command (add `--show-token` to print the token itself).

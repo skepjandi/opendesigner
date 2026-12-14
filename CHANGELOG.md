@@ -8,6 +8,60 @@ All notable changes to OpenDesigner are documented here.
 
 ## Unreleased
 
+### feat(agent,app): sequence ACP model before effort, bundle plugin logo, and clean Windows paths
+
+**Area:** `feat(agent)`, `fix(app)`, `docs(wiki)`
+
+- **Sequential model-before-effort config (`crates/app/src/chat.rs`).** Changed `Chat::apply_wanted` to apply the start screen's `model` choice first and wait for the agent's updated `configOptions` (or `ConfigSet`) before applying `thought_level`, skipping effort silently when the chosen model does not offer one (such as `Orchestrator (Neon)` in `agy acp`).
+- **Plugin SVG logo (`od_agent::plugin`).** Bundled `plugins/opendesigner/assets/logo.svg` and referenced it from `.antigravity-plugin/plugin.json` so `agy plugin validate` passes with zero warnings.
+- **Windows tool location cleanup (`od_agent::acp`).** Stripped the leading `/` on `/C:/...` Windows drive paths in ACP `locations` while leaving POSIX paths untouched.
+- **Docs.** Updated `docs/wiki/agent-integration.md` with the Windows 11 x64 Antigravity CLI 1.5.26 (`agy acp` / HTTP MCP / `agy plugin validate`) verification status.
+
+### fix(agent,app): support string JSON-RPC permission IDs and `args` tool input in ACP
+
+**Area:** `fix(agent)`, `fix(app)`
+
+- **String JSON-RPC request IDs (`od_agent::acp`, `opendesigner-app`).** Replaced `u64`-only request id parsing on incoming agent-to-client requests with `RpcId` (`Int(u64)` / `Str(String)`), so ACP agents such as Antigravity CLI (`agy acp`) that send `"id": "1"` on `session/request_permission` or unsupported requests receive proper prompt UI, `Always allow` auto-replies, and `-32601` replies instead of hanging.
+- **Tool `args` fallback (`od_agent::acp`).** Populated `ChatEvent::ToolCall` / `ToolUpdate` input from `args` when `rawInput` is absent.
+
+### fix(app): prevent stale ACP session events from disconnecting a new chat session
+
+**Area:** `fix(app)`
+
+- **Session generation gating (`crates/app/src/chat.rs`).** Tagged `ChatInput` with a session generation counter incremented on `Chat::stop()`/`Chat::start()`, ignoring late `Exited`/`Failed`/`Started` inputs from superseded sessions (and shutting down late-starting orphaned sessions) so switching workspaces or reconnecting never wipes `events` while showing `Connected`.
+
+### feat(agent,app): rich ACP activity trace, expandable tool cards, and thinking cards
+
+**Area:** `feat(agent)`, `feat(app)`, `docs(wiki)`
+
+- **Full ACP tool-call details (`od_agent::acp`, `opendesigner-app`).** Extended `ChatEvent::ToolCall` and `ChatEvent::ToolUpdate` to capture `kind`, `rawInput`, `content`/`rawOutput` (including `diff` and `terminal` blocks), and `locations` (bounded to 4,000 chars and 20 locations). Added `turn_summary()` to `Chat` so the header displays live turn activity (`Thinking…`, `Running: <tool>`, `Writing response…`) and completed/total action counts.
+- **Chat panel UI (`ChatPanel.qml`).** Wrapped the narrow chat header so **Cancel**, **Always allow**, and **Disconnect** no longer overlap the live status line; styled thinking chunks into collapsible cards; and turned tool calls into cards with a running spinner, kind badge, one-line preview, and expandable **Locations** / **Input** / **Output** drawers (expanded automatically on failures), while preserving scroll position when scrolled up.
+
+**Verified on Windows 11 x64 (MSVC 2022 + Qt 6.8.3):** `cargo fmt --all --check`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo clippy -p opendesigner-app --all-targets --locked -- -D warnings`, `od_agent::acp` unit and integration tests (against `mock_acp_agent`), and `opendesigner-app` unit tests + `SelfTest.qml`. **Not verified:** live UI layout against an extended streaming ACP turn in the desktop window (visually checked against existing `SelfTest.qml` offscreen run).
+
+### fix(app,agent,cli,code): Windows build, tests, `file:///` URLs, and desktop UX
+
+**Area:** `fix(app)`, `fix(agent)`, `fix(cli)`, `fix(code)`
+
+- **MSVC stack size.** Added `/STACK:8388608` for MSVC targets in `crates/cli/build.rs` and `crates/app/build.rs` so the 1 MB Windows default main-thread stack does not overflow in `opendesigner` CLI or editor builds.
+- **`file:///` URLs and QML paths.** Updated `preview::file_url` to format Windows drive paths as `file:///C:/...` (percent-encoding the rest), published `file_url` alongside `file` in memory and showcase JSON (`MemoryPanel`, `PreviewPanel`, `VariantsPanel`), and passed raw OS paths in `StartPanel` and `SelfTest` instead of concatenating `"file://"`.
+- **Windows tools and recipes.** Resolved `.exe`/`.cmd`/`.bat` shims in `od_agent::acp::AcpSession::start`, discovered `%LOCALAPPDATA%\Android\Sdk` and `.exe` binaries in `od_code::simulator`, generated PowerShell token recipes in `od_agent::connect` on Windows, set `windows_subsystem = "windows"` on release `opendesigner-app` builds, and switched QML shortcut hints (`Theme.qml`, `AppMenus.qml`, `CanvasToolbar.qml`, `main.qml`) to `Ctrl+`/`Shift+`/`Alt+`/`Del` off macOS.
+- **Cross-platform tests and CRLF.** Guarded Unix-only symlink tests and helpers (`inspect`, `batch`, `encode`), normalized `\` vs `/` path assertions (`device`, `skill`, `state`, `selftest`), handled Winsock early close on 413 in `tests/server.rs`, normalized CRLF in `od_agent::plugin::check`/`write`, added `USERPROFILE` and `QT_ASSUME_STDERR_HAS_CONSOLE=1` in `selftest.rs`, and regenerated the stale `0.0.2` plugin manifests and 3D golden PNGs.
+
+**Verified on Windows 11 x64 (MSVC 2022 + Qt 6.8.3):** `cargo fmt --all --check`, `cargo clippy --all-targets --locked -- -D warnings`, all core/render/media/store/code/agent/cli tests, `cargo clippy -p opendesigner-app --all-targets --locked -- -D warnings`, `cargo test -p opendesigner-app --locked` (including `SelfTest.qml`), and native GUI launch (`opendesigner-app.exe`). **Not verified:** Code Mode `tmux` runner on Windows (still unsupported), signed Windows installer (`package-windows.sh`), and `ffmpeg`-gated tests (no `ffmpeg` installed on test machine).
+
+### feat(agent,app,cli): add Antigravity CLI support
+
+**Area:** `feat(agent)`, `feat(app)`, `feat(cli)`, `docs(wiki)`
+
+- **MCP connect recipe (`od_agent::connect`).** Added `antigravity` (`Antigravity CLI`) recipe generating `agy mcp add --type http --header "Authorization: Bearer $(cat '<token_file>')" opendesigner <url>` (flags placed before `<name>` per `agy mcp add` rules), surfaced in the Connect tab and `opendesigner serve-mcp --agent antigravity`.
+- **Skill installer (`od_agent::skill`).** Added the `antigravity` target pointing to `~/.gemini/config/skills/opendesigner/` (detected via `.gemini/antigravity`, `.gemini/antigravity-cli` or `.gemini/config`), with unit and CLI integration tests covering detection, preview, isolation, idempotency, foreign-folder refusal and uninstall.
+- **Native plugin manifest (`od_agent::plugin`).** Added `plugins/opendesigner/.antigravity-plugin/plugin.json` to `package-plugin` and regenerated the committed plugin bundle.
+- **In-app chat ACP preset (`opendesigner-app`).** Added the `Antigravity CLI` (`agy acp`) preset in `crates/app/src/chat.rs`.
+- **Docs.** Updated `docs/wiki/agent-integration.md`, `plugins/opendesigner/README.md` and `README.md`.
+
+**Not verified:** `opendesigner-app` Qt 6 build/tests locally (Qt 6 is not installed on this machine), `cargo deny check` (`cargo-deny` not installed in WSL), and a full authenticated model turn through `agy`.
+
 ### fix(app): programs installed outside the system path are found from the Dock and the Finder
 
 **Area:** `fix(app)`

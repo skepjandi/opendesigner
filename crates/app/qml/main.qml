@@ -239,8 +239,8 @@ ApplicationWindow {
                     ToolTip.text: win.briefFormat ? win.briefFormat.label + (win.brief.chosen_by === "user" ? " (you chose it; the agent asks before changing it)" : " (the agent chose it)") : "No size chosen: the agent picks what fits. Click to choose."
                 }
                 Item { Layout.fillWidth: true }
-                Btn { iconName: "undo-2"; tip: "Undo (⌘Z)"; Accessible.name: "Undo"; implicitWidth: 34; leftPadding: 0; rightPadding: 0; enabled: backend.canUndo; onClicked: backend.undo() }
-                Btn { iconName: "redo-2"; tip: "Redo (⇧⌘Z)"; Accessible.name: "Redo"; implicitWidth: 34; leftPadding: 0; rightPadding: 0; enabled: backend.canRedo; onClicked: backend.redo() }
+                Btn { iconName: "undo-2"; tip: "Undo (" + Theme.modKey + "Z)"; Accessible.name: "Undo"; implicitWidth: 34; leftPadding: 0; rightPadding: 0; enabled: backend.canUndo; onClicked: backend.undo() }
+                Btn { iconName: "redo-2"; tip: "Redo (" + Theme.shiftKey + Theme.modKey + "Z)"; Accessible.name: "Redo"; implicitWidth: 34; leftPadding: 0; rightPadding: 0; enabled: backend.canRedo; onClicked: backend.redo() }
                 Rectangle { width: 1; height: 22; color: Theme.border; Layout.leftMargin: 6; Layout.rightMargin: 6 }
                 Btn {
                     iconName: "layout-panel-left"
@@ -895,35 +895,35 @@ ApplicationWindow {
         readonly property var groups: [
             { name: "View", rows: [
                 ["Pan", "two fingers on the trackpad, or hold Space and drag, or H"],
-                ["Zoom", "pinch, or ⌘ + scroll, or ⌥ + scroll"],
-                ["Zoom in / out", "⌘+  ⌘−   or   =  −"],
-                ["Fit the frame / the selection", "⇧1   /   ⇧2"],
-                ["Zoom to 100%", "⌘0"],
-                ["Next / previous frame", "N   /   ⇧N"]] },
+                ["Zoom", "pinch, or " + Theme.modKey + "scroll, or " + Theme.altKey + "scroll"],
+                ["Zoom in / out", Theme.modKey + "+  " + Theme.modKey + "−   or   =  −"],
+                ["Fit the frame / the selection", Theme.shiftKey + "1   /   " + Theme.shiftKey + "2"],
+                ["Zoom to 100%", Theme.modKey + "0"],
+                ["Next / previous frame", "N   /   " + Theme.shiftKey + "N"]] },
             { name: "Pointing", rows: [
-                ["Select", "V   (click; ⇧ click adds; drag on empty space selects a box)"],
-                ["Draw a rectangle / ellipse / text / frame", "R   /   O   /   T   /   F   (drag, ⇧ for a square)"],
+                ["Select", "V   (click; " + Theme.shiftKey + "click adds; drag on empty space selects a box)"],
+                ["Draw a rectangle / ellipse / text / frame", "R   /   O   /   T   /   F   (drag, " + Theme.shiftKey.replace("+", "") + " for a square)"],
                 ["Pin a note for the agent", "C   (click a layer, or drag a region)"],
-                ["Move without snapping / copy while moving", "hold ⌘   /   hold ⌥ and drag"],
-                ["Next / previous layer", "Tab   /   ⇧Tab"],
+                ["Move without snapping / copy while moving", "hold " + Theme.modKey.replace("+", "") + "   /   hold " + Theme.altKey.replace("+", "") + " and drag"],
+                ["Next / previous layer", "Tab   /   " + Theme.shiftKey + "Tab"],
                 ["Edit the selected text", "Return"],
-                ["Hide / show the overlays (selection, agent outlines, pins)", "⇧H"],
+                ["Hide / show the overlays (selection, agent outlines, pins)", Theme.shiftKey + "H"],
                 ["Deselect", "Esc"]] },
             { name: "Edit", rows: [
-                ["Undo / redo", "⌘Z   /   ⇧⌘Z"],
-                ["Copy / paste / duplicate", "⌘C   /   ⌘V   /   ⌘D"],
-                ["Select all", "⌘A"],
-                ["Group / ungroup", "⌘G   /   ⇧⌘G"],
-                ["Move the selection", "arrows 1 px,  ⇧ arrows 10 px"],
-                ["Bring forward / send back", "⌘]   /   ⌘["],
-                ["Bring to front / send to back", "⌥⌘]   /   ⌥⌘["],
-                ["Delete", "⌫"]] },
+                ["Undo / redo", Theme.modKey + "Z   /   " + Theme.shiftKey + Theme.modKey + "Z"],
+                ["Copy / paste / duplicate", Theme.modKey + "C   /   " + Theme.modKey + "V   /   " + Theme.modKey + "D"],
+                ["Select all", Theme.modKey + "A"],
+                ["Group / ungroup", Theme.modKey + "G   /   " + Theme.shiftKey + Theme.modKey + "G"],
+                ["Move the selection", "arrows 1 px,  " + Theme.shiftKey + "arrows 10 px"],
+                ["Bring forward / send back", Theme.modKey + "]   /   " + Theme.modKey + "["],
+                ["Bring to front / send to back", Theme.altKey + Theme.modKey + "]   /   " + Theme.altKey + Theme.modKey + "["],
+                ["Delete", Theme.delKey]] },
             { name: "App", rows: [
-                ["Talk to the agent", "⌘L"],
-                ["Export", "⇧⌘E"],
-                ["Open a project", "⌘O"],
-                ["Save", "⌘S"],
-                ["Show this list", "?   or   ⌘/"]] }
+                ["Talk to the agent", Theme.modKey + "L"],
+                ["Export", Theme.shiftKey + Theme.modKey + "E"],
+                ["Open a project", Theme.modKey + "O"],
+                ["Save", Theme.modKey + "S"],
+                ["Show this list", "?   or   " + Theme.modKey + "/"]] }
         ]
         contentItem: ColumnLayout {
             spacing: 10

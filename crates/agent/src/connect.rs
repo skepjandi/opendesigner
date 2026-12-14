@@ -18,7 +18,7 @@ pub struct Recipe {
     pub label: &'static str,
     /// Where `text` goes, or what to run.
     pub place: &'static str,
-    /// The command or file contents. Shell syntax is for macOS and Linux shells.
+    /// The command or file contents. Shell syntax matches the host OS.
     pub text: String,
     /// What was actually run against this server with the real agent, or why it was not.
     pub checked: &'static str,
@@ -29,15 +29,40 @@ fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
 }
 
+/// Single-quotes `s` for PowerShell.
+fn ps_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "''"))
+}
+
 fn pretty(value: &serde_json::Value) -> String {
     serde_json::to_string_pretty(value).unwrap_or_default()
 }
 
 /// Recipes for the server at `url` whose bearer token is stored in `token_file`.
 pub fn recipes(url: &str, token_file: &str) -> Vec<Recipe> {
-    let file = shell_quote(token_file);
-    let read_token = format!("$(cat {file})");
-    let omp_header = format!("!printf 'Bearer %s' \"{read_token}\"");
+    recipes_for(url, token_file, cfg!(windows))
+}
+
+/// Platform-parameterized [`recipes`] so tests verify both POSIX and Windows PowerShell quoting.
+pub fn recipes_for(url: &str, token_file: &str, windows: bool) -> Vec<Recipe> {
+    let (read_token, omp_header, set_env) = if windows {
+        let file = ps_quote(token_file);
+        (
+            format!("$(Get-Content -Raw {file}).Trim()"),
+            format!(
+                "!powershell -NoProfile -Command \"Write-Output ('Bearer ' + (Get-Content -Raw {file}).Trim())\""
+            ),
+            format!("$env:{TOKEN_ENV} = (Get-Content -Raw {file}).Trim()"),
+        )
+    } else {
+        let file = shell_quote(token_file);
+        let read = format!("$(cat {file})");
+        (
+            read.clone(),
+            format!("!printf 'Bearer %s' \"{read}\""),
+            format!("export {TOKEN_ENV}=\"{read}\""),
+        )
+    };
     vec![
         Recipe {
             id: "omp",
@@ -61,7 +86,7 @@ pub fn recipes(url: &str, token_file: &str) -> Vec<Recipe> {
             label: "Codex CLI",
             place: "Add to ~/.codex/config.toml, and start Codex from a shell that has the variable set",
             text: format!(
-                "export {TOKEN_ENV}=\"{read_token}\"\n\n[mcp_servers.opendesigner]\nurl = \"{url}\"\nbearer_token_env_var = \"{TOKEN_ENV}\""
+                "{set_env}\n\n[mcp_servers.opendesigner]\nurl = \"{url}\"\nbearer_token_env_var = \"{TOKEN_ENV}\""
             ),
             checked: "Codex 0.142.0 read this configuration (`codex mcp list`); a connection was not tried (not signed in).",
         },
@@ -73,6 +98,15 @@ pub fn recipes(url: &str, token_file: &str) -> Vec<Recipe> {
                 "gemini mcp add -s user --transport http --header \"Authorization: Bearer {read_token}\" opendesigner {url}"
             ),
             checked: "Gemini CLI 0.38.2 wrote the entry; a connection was not tried (`gemini mcp list` printed nothing and it was not signed in).",
+        },
+        Recipe {
+            id: "antigravity",
+            label: "Antigravity CLI",
+            place: "Run once in a terminal (writes ~/.gemini/config/mcp_config.json with the token)",
+            text: format!(
+                "agy mcp add --type http --header \"Authorization: Bearer {read_token}\" opendesigner {url}"
+            ),
+            checked: "Antigravity CLI 1.5.26: verified `agy mcp add --help` flag order (flags before name) and `agy acp` v1 handshake (`mcpCapabilities.http: true`); a full model turn was not run.",
         },
         Recipe {
             id: "opencode",
@@ -90,7 +124,7 @@ pub fn recipes(url: &str, token_file: &str) -> Vec<Recipe> {
             label: "Cursor",
             place: "Save as .cursor/mcp.json in your project, and start Cursor from a shell that has the variable set",
             text: format!(
-                "export {TOKEN_ENV}=\"{read_token}\"\n\n{}",
+                "{set_env}\n\n{}",
                 pretty(&json!({"mcpServers": {"opendesigner": {
                     "url": url, "headers": {"Authorization": format!("Bearer ${{env:{TOKEN_ENV}}}")}}}}))
             ),
@@ -118,7 +152,7 @@ mod tests {
     #[test]
     fn every_recipe_names_the_server_and_none_holds_the_token() {
         let all = recipes(URL, FILE);
-        assert_eq!(all.len(), 7);
+        assert_eq!(all.len(), 8);
         for r in &all {
             assert!(r.text.contains(URL), "{} lacks the url", r.id);
             assert!(
@@ -141,8 +175,55 @@ mod tests {
 
     #[test]
     fn a_quote_in_the_token_path_cannot_end_the_shell_word() {
-        let all = recipes(URL, FILE);
+        let all = recipes_for(URL, FILE, false);
         let claude = all.iter().find(|r| r.id == "claude-code").unwrap();
         assert!(claude.text.contains(r"'/home/u/it'\''s here/mcp-token'"));
+    }
+
+    #[test]
+    fn windows_recipes_use_powershell_quoting_and_valid_json() {
+        let win_file = r"C:\Users\O'Brien\AppData\Roaming\OpenDesigner\mcp-token";
+        let all = recipes_for(URL, win_file, true);
+        let claude = all.iter().find(|r| r.id == "claude-code").unwrap();
+        assert!(claude.text.contains(
+            "Get-Content -Raw 'C:\\Users\\O''Brien\\AppData\\Roaming\\OpenDesigner\\mcp-token'"
+        ));
+        let agy = all.iter().find(|r| r.id == "antigravity").unwrap();
+        assert!(agy.text.contains(
+            "Get-Content -Raw 'C:\\Users\\O''Brien\\AppData\\Roaming\\OpenDesigner\\mcp-token'"
+        ));
+        let codex = all.iter().find(|r| r.id == "codex").unwrap();
+        assert!(codex.text.contains("$env:OPENDESIGNER_MCP_TOKEN"));
+        for (id, key) in [("omp", "mcpServers"), ("opencode", "mcp")] {
+            let r = all.iter().find(|r| r.id == id).unwrap();
+            let v: serde_json::Value = serde_json::from_str(&r.text).unwrap();
+            assert_eq!(v[key]["opendesigner"]["url"], URL, "{id}");
+        }
+    }
+
+    #[test]
+    fn antigravity_recipe_places_flags_before_server_name_and_quotes_token_path() {
+        let all = recipes_for(URL, FILE, false);
+        for id in [
+            "omp",
+            "claude-code",
+            "codex",
+            "gemini",
+            "antigravity",
+            "opencode",
+            "cursor",
+            "other",
+        ] {
+            assert!(all.iter().any(|r| r.id == id), "missing recipe {id}");
+        }
+        let agy = all.iter().find(|r| r.id == "antigravity").unwrap();
+        assert_eq!(agy.label, "Antigravity CLI");
+        assert!(agy.text.starts_with("agy mcp add --type http --header "));
+        let name_pos = agy.text.find(" opendesigner ").expect("server name");
+        let type_pos = agy.text.find("--type http").expect("--type flag");
+        let header_pos = agy.text.find("--header ").expect("--header flag");
+        assert!(type_pos < name_pos && header_pos < name_pos);
+        assert!(agy.text.ends_with(URL));
+        assert!(agy.text.contains(r"'/home/u/it'\''s here/mcp-token'"));
     }
 }

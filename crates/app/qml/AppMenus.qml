@@ -95,7 +95,7 @@ MenuBar {
         Cmd { label: "Copy"; keys: [StandardKey.Copy]; ok: bar.typing || bar.hasSelection; onRun: bar.edit("copy", () => bar.editor.copySelected()) }
         Cmd { label: "Paste"; keys: [StandardKey.Paste]; ok: bar.typing || bar.canPaste; onRun: bar.edit("paste", () => bar.editor.pasteClipboard()) }
         Cmd { label: "Duplicate"; keys: ["Ctrl+D"]; ok: bar.hasSelection; onRun: bar.editor.duplicateSelected() }
-        Cmd { label: "Delete  (⌫)"; ok: bar.hasSelection; onRun: bar.editor.deleteSelected() }
+        Cmd { label: "Delete  (" + Theme.delKey + ")"; ok: bar.hasSelection; onRun: bar.editor.deleteSelected() }
         MenuSeparator {}
         Cmd { label: "Select All"; keys: [StandardKey.SelectAll]; ok: bar.typing || bar.project; onRun: bar.edit("selectAll", () => bar.editor.selectAll()) }
         Cmd { label: "Group"; keys: ["Ctrl+G"]; ok: bar.canGroup && !bar.typing; onRun: bar.editor.groupSelected() }
@@ -180,10 +180,10 @@ MenuBar {
         Cmd { label: "Zoom In"; keys: [StandardKey.ZoomIn]; ok: bar.project; onRun: bar.win.zoomBy(1.25) }
         Cmd { label: "Zoom Out"; keys: [StandardKey.ZoomOut]; ok: bar.project; onRun: bar.win.zoomBy(0.8) }
         Cmd { label: "Actual Size (100%)"; keys: ["Ctrl+0"]; ok: bar.project; onRun: bar.win.zoomTo(1) }
-        Cmd { label: "Fit Frame  (⇧1)"; ok: bar.project; onRun: bar.win.fitCanvas() }
-        Cmd { label: "Fit Selection  (⇧2)"; ok: bar.hasSelection; onRun: bar.win.fitSelection() }
+        Cmd { label: "Fit Frame  (" + Theme.shiftKey + "1)"; ok: bar.project; onRun: bar.win.fitCanvas() }
+        Cmd { label: "Fit Selection  (" + Theme.shiftKey + "2)"; ok: bar.hasSelection; onRun: bar.win.fitSelection() }
         MenuSeparator {}
-        Cmd { label: "Hide Editor Overlays  (⇧H)"; ok: bar.project; toggle: true; on: bar.win.overlaysHidden; onRun: bar.win.overlaysHidden = !bar.win.overlaysHidden }
+        Cmd { label: "Hide Editor Overlays  (" + Theme.shiftKey + "H)"; ok: bar.project; toggle: true; on: bar.win.overlaysHidden; onRun: bar.win.overlaysHidden = !bar.win.overlaysHidden }
         Cmd { label: "Rulers"; ok: bar.project; toggle: true; on: bar.win.rulersVisible; onRun: bar.win.rulersVisible = !bar.win.rulersVisible }
         Cmd { label: "Snapping"; ok: bar.project; toggle: true; on: bar.win.snapEnabled; onRun: bar.win.snapEnabled = !bar.win.snapEnabled }
         MenuSeparator {}

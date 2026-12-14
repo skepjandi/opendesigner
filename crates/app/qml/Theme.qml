@@ -22,4 +22,9 @@ QtObject {
     readonly property int pad: 10
     readonly property int row: 28
     readonly property real fontSize: 13
+    readonly property bool isMac: Qt.platform.os === "osx"
+    readonly property string modKey: isMac ? "⌘" : "Ctrl+"
+    readonly property string shiftKey: isMac ? "⇧" : "Shift+"
+    readonly property string altKey: isMac ? "⌥" : "Alt+"
+    readonly property string delKey: isMac ? "⌫" : "Del"
 }

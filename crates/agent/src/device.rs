@@ -333,7 +333,13 @@ mod tests {
         let names = |k, q| -> Vec<String> {
             find(&[p.to_path_buf()], k, q)
                 .iter()
-                .map(|f| f.path.strip_prefix(p).unwrap().display().to_string())
+                .map(|f| {
+                    f.path
+                        .strip_prefix(p)
+                        .unwrap()
+                        .to_string_lossy()
+                        .replace('\\', "/")
+                })
                 .collect()
         };
         let mut images = names(Kind::Image, "");

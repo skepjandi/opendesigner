@@ -314,4 +314,14 @@ fn package_plugin_check_fails_on_a_stale_plugin_and_the_script_writes_it() {
             .join("plugins/opendesigner/.codex-plugin/plugin.json")
             .exists()
     );
+    assert!(
+        tmp.path()
+            .join("plugins/opendesigner/.antigravity-plugin/plugin.json")
+            .exists()
+    );
+    assert!(
+        tmp.path()
+            .join("plugins/opendesigner/assets/logo.svg")
+            .exists()
+    );
 }

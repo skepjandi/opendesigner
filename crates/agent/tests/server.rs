@@ -33,7 +33,7 @@ async fn request(
     body: &str,
 ) -> Response {
     let port = server.addr().port();
-    let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    let stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
     let host = host.map_or_else(|| format!("127.0.0.1:{port}"), str::to_string);
     let mut req = format!(
         "{method} /mcp HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nContent-Length: {}\r\n",
@@ -48,11 +48,43 @@ async fn request(
         req.push_str(&format!("{k}: {v}\r\n"));
     }
     req.push_str("\r\n");
-    req.push_str(body);
-    // the server may answer and close before an oversized body is fully sent
-    let _ = stream.write_all(req.as_bytes()).await;
+    let (mut reader, mut writer) = stream.into_split();
+    // Send headers first and pause briefly for multi-megabyte payloads so an early 413 response
+    // arrives before trailing body writes trigger a TCP RST on Windows.
+    let write_fut = async {
+        if writer.write_all(req.as_bytes()).await.is_err() {
+            return;
+        }
+        if body.len() > 1024 * 1024 {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        for (i, chunk) in body.as_bytes().chunks(64 * 1024).enumerate() {
+            if i > 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+            }
+            if writer.write_all(chunk).await.is_err() {
+                break;
+            }
+        }
+    };
     let mut raw = Vec::new();
-    let _ = stream.read_to_end(&mut raw).await;
+    let read_fut = async {
+        let mut buf = [0u8; 4096];
+        loop {
+            match reader.read(&mut buf).await {
+                Ok(0) | Err(_) => break,
+                Ok(n) => raw.extend_from_slice(&buf[..n]),
+            }
+        }
+    };
+    tokio::pin!(write_fut);
+    tokio::pin!(read_fut);
+    tokio::select! {
+        _ = &mut read_fut => {}
+        _ = &mut write_fut => {
+            read_fut.await;
+        }
+    }
     let text = String::from_utf8_lossy(&raw).to_string();
     let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
     let status = head.split_whitespace().nth(1).unwrap().parse().unwrap();

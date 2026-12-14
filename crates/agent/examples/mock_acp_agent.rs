@@ -134,12 +134,15 @@ fn main() {
                 update(
                     session,
                     json!({"sessionUpdate": "tool_call", "toolCallId": "t1",
-                           "title": "get_guidance", "status": "pending"}),
+                           "title": "get_guidance", "kind": "read", "status": "pending",
+                           "rawInput": {"include": "selection"},
+                           "locations": [{"path": "opendesigner/od.toml", "line": 1}]}),
                 );
                 update(
                     session,
                     json!({"sessionUpdate": "tool_call_update", "toolCallId": "t1",
-                           "status": "completed"}),
+                           "status": "completed",
+                           "content": [{"type": "content", "content": {"type": "text", "text": "frame hero selected"}}]}),
                 );
                 update(
                     session,

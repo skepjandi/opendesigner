@@ -119,18 +119,38 @@ pub struct Programs {
 
 fn find(name: &str, extra: &[PathBuf]) -> Option<PathBuf> {
     let path = std::env::var_os("PATH").unwrap_or_default();
+    let names: &[String] = if cfg!(windows) {
+        &[format!("{name}.exe"), name.to_string()]
+    } else {
+        &[name.to_string()]
+    };
     std::env::split_paths(&path)
         .chain(extra.iter().cloned())
-        .map(|dir| dir.join(name))
-        .find(|candidate| candidate.is_file())
+        .find_map(|dir| {
+            names.iter().find_map(|file| {
+                let candidate = dir.join(file);
+                candidate.is_file().then_some(candidate)
+            })
+        })
 }
 
 impl Programs {
     pub fn locate() -> Programs {
-        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let home = std::env::var_os("HOME")
+            .or_else(|| {
+                cfg!(windows)
+                    .then(|| std::env::var_os("USERPROFILE"))
+                    .flatten()
+            })
+            .map(PathBuf::from);
+        let local_app_data = cfg!(windows)
+            .then(|| std::env::var_os("LOCALAPPDATA"))
+            .flatten()
+            .map(PathBuf::from);
         let sdk = ["ANDROID_HOME", "ANDROID_SDK_ROOT"]
             .iter()
             .filter_map(|v| std::env::var_os(v).map(PathBuf::from))
+            .chain(local_app_data.iter().map(|d| d.join("Android/Sdk")))
             .chain(home.iter().map(|h| h.join("Library/Android/sdk")))
             .chain(home.iter().map(|h| h.join("Android/Sdk")))
             .find(|dir| dir.is_dir());

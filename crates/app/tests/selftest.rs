@@ -31,30 +31,34 @@ fn the_editor_window_runs_a_scripted_session() {
 
     // a scripted ACP agent for the chat steps of the session
     let exe = std::env::current_exe().unwrap();
-    let mock = exe
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .join("examples")
-        .join(if cfg!(windows) {
-            "mock_acp_agent.exe"
-        } else {
-            "mock_acp_agent"
-        });
-    if !mock.exists() {
-        let built = Command::new(env!("CARGO"))
-            .args([
-                "build",
-                "--example",
-                "mock_acp_agent",
-                "-p",
-                "opendesigner-agent",
-            ])
-            .status()
-            .unwrap();
-        assert!(built.success());
-    }
+    let mock_name = if cfg!(windows) {
+        "mock_acp_agent.exe"
+    } else {
+        "mock_acp_agent"
+    };
+    let find_mock = || {
+        exe.ancestors()
+            .take(6)
+            .map(|dir| dir.join("examples").join(mock_name))
+            .find(|p| p.exists())
+    };
+    let mock = match find_mock() {
+        Some(path) => path,
+        None => {
+            let built = Command::new(env!("CARGO"))
+                .args([
+                    "build",
+                    "--example",
+                    "mock_acp_agent",
+                    "-p",
+                    "opendesigner-agent",
+                ])
+                .status()
+                .unwrap();
+            assert!(built.success());
+            find_mock().expect("mock_acp_agent built")
+        }
+    };
     let session_log = work.join("agent-session.json");
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_opendesigner-app"))
@@ -65,8 +69,10 @@ fn the_editor_window_runs_a_scripted_session() {
             session_log.display()
         ))
         .env("QT_QPA_PLATFORM", "offscreen")
+        .env("QT_ASSUME_STDERR_HAS_CONSOLE", "1")
         .env("OPENDESIGNER_CONFIG_DIR", tmp.path().join("cfg"))
         .env("HOME", &home)
+        .env("USERPROFILE", &home)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -195,7 +201,10 @@ fn the_editor_window_runs_a_scripted_session() {
     assert_eq!(given["mcpServers"][1]["args"][0], "hello");
     assert_eq!(given["mcpServers"][1]["env"][0]["name"], "SELFTEST_KEY");
     assert_eq!(given["mcpServers"][1]["env"][0]["value"], "value");
-    assert_eq!(given["cwd"], project.display().to_string());
+    assert_eq!(
+        std::path::Path::new(given["cwd"].as_str().unwrap()),
+        project.as_path()
+    );
     assert!(
         tmp.path().join("cfg/mcp-token").exists(),
         "the agent connection created its token"

@@ -133,21 +133,29 @@ mod tests {
 
     #[test]
     fn new_folders_are_added_after_the_old_ones_without_repeats() {
+        let current = std::env::join_paths(["/usr/bin", "/bin"]).unwrap();
         let merged = merge_path(
-            &OsString::from("/usr/bin:/bin"),
+            &current,
             &[
                 PathBuf::from("/opt/x/bin"),
                 PathBuf::from("/bin"),
                 PathBuf::from("/opt/x/bin"),
             ],
         );
-        assert_eq!(merged, OsString::from("/usr/bin:/bin:/opt/x/bin"));
+        assert_eq!(
+            merged,
+            std::env::join_paths(["/usr/bin", "/bin", "/opt/x/bin"]).unwrap()
+        );
     }
 
     #[test]
     fn only_the_bare_system_path_counts_as_minimal() {
-        assert!(is_minimal(&OsString::from("/usr/bin:/bin:/usr/sbin:/sbin")));
-        assert!(!is_minimal(&OsString::from("/usr/bin:/Users/a/.bun/bin")));
+        assert!(is_minimal(
+            &std::env::join_paths(["/usr/bin", "/bin", "/usr/sbin", "/sbin"]).unwrap()
+        ));
+        assert!(!is_minimal(
+            &std::env::join_paths(["/usr/bin", "/Users/a/.bun/bin"]).unwrap()
+        ));
     }
 
     #[test]

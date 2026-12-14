@@ -9,15 +9,42 @@ Item {
     id: root
     required property var editor
 
-    readonly property var chat: editor.chat ? JSON.parse(editor.chat) : ({ status: "off", messages: [], permission: null, plan: [] })
+    readonly property var chat: editor.chat ? JSON.parse(editor.chat) : ({ status: "off", activity: "", turn_stats: { tools_total: 0, tools_done: 0, tools_running: 0, thoughts: 0 }, messages: [], permission: null, plan: [] })
+    property var collapsedThoughts: ({})
+    property var toolToggle: ({})
+    property bool pinnedToBottom: true
+    function toggleThought(k) {
+        const next = Object.assign({}, root.collapsedThoughts)
+        next[k] = !next[k]
+        root.collapsedThoughts = next
+    }
+    function toggleTool(k, defExpanded) {
+        const next = Object.assign({}, root.toolToggle)
+        const cur = next[k] === undefined ? defExpanded : next[k]
+        next[k] = !cur
+        root.toolToggle = next
+    }
+    function previewLine(s) {
+        if (!s) return ""
+        const lines = s.trim().split(/\r?\n/)
+        for (let i = 0; i < lines.length; ++i) {
+            const t = lines[i].trim()
+            if (t !== "") return t
+        }
+        return ""
+    }
     JsonModel { id: messagesModel }
     JsonModel { id: planModel }
     JsonModel { id: optionsModel }
     onChatChanged: {
+        const keepBottom = root.pinnedToBottom
         messagesModel.sync(chat.messages)
         planModel.sync(chat.plan || [])
         optionsModel.sync(chat.permission ? chat.permission.options : [])
-        Qt.callLater(() => list.positionViewAtEnd())
+        if (keepBottom) Qt.callLater(() => {
+            list.positionViewAtEnd()
+            root.pinnedToBottom = true
+        })
     }
     readonly property bool connected: chat.status === "ready" || chat.status === "busy"
     readonly property var presets: JSON.parse(editor.chatPresets())
@@ -76,6 +103,7 @@ Item {
             const opt = optionFor(text.slice(1).toLowerCase())
             if (opt) { inputText.text = ""; root.showCommands = false; openChoice(opt); return }
         }
+        root.pinnedToBottom = true
         root.editor.chatSend(text)
         inputText.text = ""
         root.showCommands = false
@@ -217,30 +245,64 @@ Item {
             }
         }
 
-        RowLayout {
+        ColumnLayout {
             Layout.fillWidth: true
             visible: root.connected
-            Label {
+            spacing: 4
+
+            RowLayout {
                 Layout.fillWidth: true
-                color: root.chat.status === "busy" ? Theme.accent : Theme.muted
-                font.pixelSize: 12
-                text: root.chat.status === "busy" ? "The agent is working…" : "Connected"
-                leftPadding: busy.visible ? 24 : 0
-                BusyIndicator { id: busy; running: visible; visible: root.chat.status === "busy"; implicitWidth: 18; implicitHeight: 18; anchors.verticalCenter: parent.verticalCenter }
+                spacing: 6
+                BusyIndicator {
+                    id: busy
+                    running: visible
+                    visible: root.chat.status === "busy"
+                    implicitWidth: 16
+                    implicitHeight: 16
+                }
+                Label {
+                    id: activityLabel
+                    Layout.fillWidth: true
+                    elide: Text.ElideRight
+                    textFormat: Text.PlainText
+                    color: root.chat.status === "busy" ? Theme.accent : Theme.muted
+                    font.pixelSize: 12
+                    text: root.chat.status === "busy" ? (root.chat.activity || "The agent is working…") : "Connected"
+                    ToolTip.visible: activityHover.hovered && activityLabel.truncated
+                    ToolTip.text: text
+                    HoverHandler { id: activityHover }
+                }
+                Label {
+                    readonly property var stats: root.chat.turn_stats || null
+                    readonly property int total: stats ? (stats.tools_total || 0) : 0
+                    readonly property int done: stats ? (stats.tools_done || 0) : 0
+                    visible: total > 0
+                    textFormat: Text.PlainText
+                    color: Theme.muted
+                    font.pixelSize: 11
+                    text: root.chat.status === "busy"
+                        ? (done + "/" + total + (total === 1 ? " action" : " actions"))
+                        : (total + (total === 1 ? " action" : " actions"))
+                }
+                Btn { text: "Cancel"; visible: root.chat.status === "busy"; onClicked: root.editor.chatCancel() }
             }
-            Btn { text: "Cancel"; visible: root.chat.status === "busy"; onClicked: root.editor.chatCancel() }
-            CheckBox {
-                id: allowBox
-                checked: root.chat.auto_allow === true
-                text: "Always allow"
-                font.pixelSize: 11
-                onToggled: root.editor.chatAutoAllow(checked)
-                ToolTip.visible: hovered
-                ToolTip.delay: 500
-                ToolTip.text: "Answer the agent's permission questions with Allow, without asking each time"
-                contentItem: Text { text: parent.text; font: parent.font; color: Theme.muted; leftPadding: parent.indicator.width + 4; verticalAlignment: Text.AlignVCenter }
+
+            Flow {
+                Layout.fillWidth: true
+                spacing: 8
+                CheckBox {
+                    id: allowBox
+                    checked: root.chat.auto_allow === true
+                    text: "Always allow"
+                    font.pixelSize: 11
+                    onToggled: root.editor.chatAutoAllow(checked)
+                    ToolTip.visible: hovered
+                    ToolTip.delay: 500
+                    ToolTip.text: "Answer the agent's permission questions with Allow, without asking each time"
+                    contentItem: Text { text: parent.text; font: parent.font; color: Theme.muted; leftPadding: parent.indicator.width + 4; verticalAlignment: Text.AlignVCenter }
+                }
+                Btn { text: "Disconnect"; onClicked: root.editor.chatStop() }
             }
-            Btn { text: "Disconnect"; onClicked: root.editor.chatStop() }
         }
 
         // what the agent is set to: model, mode, how hard it thinks
@@ -329,46 +391,304 @@ Item {
             clip: true
             spacing: 6
             model: messagesModel
+            ScrollBar.vertical: ScrollBar {
+                onPositionChanged: if (pressed) root.pinnedToBottom = list.atYEnd
+                onActiveChanged: if (!active && list.atYEnd) root.pinnedToBottom = true
+            }
+            onAtYEndChanged: if (!atYEnd && (dragging || flicking)) root.pinnedToBottom = false
+            onMovementEnded: root.pinnedToBottom = list.atYEnd
             delegate: Rectangle {
                 id: bubble
+                required property string key
                 required property string json
+                required property int index
                 readonly property var modelData: JSON.parse(json)
+                readonly property string role: modelData.role || ""
+                readonly property bool isThought: role === "thought"
+                readonly property bool isTool: role === "tool"
+                readonly property bool isRunningTool: isTool && (modelData.status === "pending" || modelData.status === "in_progress")
+                readonly property bool isFailedTool: isTool && modelData.status === "failed"
+                readonly property bool isLastMessage: index === messagesModel.count - 1
+                readonly property var toolLocations: modelData.locations || []
+                readonly property string toolInput: modelData.input || ""
+                readonly property string toolOutput: modelData.output || ""
+                readonly property bool hasDetails: isTool && (toolLocations.length > 0 || toolInput !== "" || toolOutput !== "")
+                readonly property bool thoughtCollapsed: isThought && !!root.collapsedThoughts[key]
+                readonly property bool toolExpanded: isTool && (root.toolToggle[key] === undefined ? isFailedTool : !!root.toolToggle[key])
                 width: ListView.view.width
-                implicitHeight: body.implicitHeight + 12
+                implicitHeight: isThought ? (thoughtCol.implicitHeight + 12)
+                              : isTool ? (toolCol.implicitHeight + 12)
+                              : (body.implicitHeight + 12)
                 radius: Theme.radius
-                color: modelData.role === "user" ? Theme.panelRaised
-                     : modelData.role === "error" ? Qt.rgba(0.8, 0.2, 0.2, 0.18)
+                color: role === "user" ? Theme.panelRaised
+                     : role === "error" ? Qt.rgba(0.8, 0.2, 0.2, 0.18)
+                     : isThought ? Theme.field
+                     : isTool ? Theme.panelRaised
                      : "transparent"
-                border.width: modelData.role === "tool" ? 1 : 0
-                border.color: Theme.border
+                border.width: (isTool || isThought) ? 1 : 0
+                border.color: isFailedTool ? Theme.danger
+                            : isRunningTool ? Theme.accent
+                            : Theme.border
+
+                Rectangle {
+                    visible: bubble.isThought
+                    width: 2
+                    radius: 1
+                    anchors { left: parent.left; top: parent.top; bottom: parent.bottom; margins: 4 }
+                    color: bubble.isLastMessage && root.chat.status === "busy" ? Theme.accent : Theme.accentStrong
+                }
+
+                // Thinking card: expanded by default, collapsible by clicking the header
+                ColumnLayout {
+                    id: thoughtCol
+                    visible: bubble.isThought
+                    anchors { left: parent.left; right: parent.right; top: parent.top; leftMargin: 10; rightMargin: 6; topMargin: 6 }
+                    spacing: 4
+                    Item {
+                        Layout.fillWidth: true
+                        implicitHeight: thoughtHeader.implicitHeight
+                        RowLayout {
+                            id: thoughtHeader
+                            anchors { left: parent.left; right: parent.right }
+                            spacing: 5
+                            Icon {
+                                name: bubble.thoughtCollapsed ? "chevron-right" : "chevron-down"
+                                size: 12
+                                color: Theme.muted
+                            }
+                            Label {
+                                text: bubble.isLastMessage && root.chat.status === "busy" ? "Thinking…" : "Thinking"
+                                color: bubble.isLastMessage && root.chat.status === "busy" ? Theme.accent : Theme.muted
+                                font.pixelSize: 11
+                                font.bold: true
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                visible: bubble.thoughtCollapsed
+                                elide: Text.ElideRight
+                                textFormat: Text.PlainText
+                                color: Theme.muted
+                                font.pixelSize: 11
+                                font.italic: true
+                                text: root.previewLine(bubble.modelData.text)
+                            }
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.toggleThought(bubble.key)
+                        }
+                    }
+                    Item {
+                        Layout.fillWidth: true
+                        visible: !bubble.thoughtCollapsed
+                        implicitHeight: thoughtBody.implicitHeight
+                        TextEdit {
+                            id: thoughtBody
+                            width: parent.width
+                            readOnly: true
+                            selectByMouse: true
+                            wrapMode: TextEdit.Wrap
+                            textFormat: TextEdit.PlainText
+                            font.pixelSize: 12
+                            color: "#d6cfc2"
+                            selectionColor: Theme.accentStrong
+                            selectedTextColor: Theme.textOnAccent
+                            text: bubble.modelData.text || ""
+                        }
+                    }
+                }
+
+                // Tool / action card: live spinner, kind badge, compact preview, expandable locations/input/output
+                ColumnLayout {
+                    id: toolCol
+                    visible: bubble.isTool
+                    anchors { left: parent.left; right: parent.right; top: parent.top; margins: 6 }
+                    spacing: 4
+                    Item {
+                        Layout.fillWidth: true
+                        implicitHeight: toolHeader.implicitHeight
+                        RowLayout {
+                            id: toolHeader
+                            anchors { left: parent.left; right: parent.right }
+                            spacing: 6
+                            BusyIndicator {
+                                running: visible
+                                visible: bubble.isRunningTool
+                                implicitWidth: 12
+                                implicitHeight: 12
+                            }
+                            Icon {
+                                visible: !bubble.isRunningTool
+                                name: bubble.modelData.status === "completed" ? "check" : bubble.isFailedTool ? "x" : "ellipsis"
+                                size: 12
+                                color: bubble.modelData.status === "completed" ? Theme.success : bubble.isFailedTool ? Theme.danger : Theme.muted
+                            }
+                            Rectangle {
+                                visible: !!(bubble.modelData.kind && bubble.modelData.kind !== "")
+                                radius: 3
+                                color: Theme.field
+                                border.width: 1
+                                border.color: Theme.border
+                                implicitWidth: kindLabel.implicitWidth + 8
+                                implicitHeight: kindLabel.implicitHeight + 2
+                                Label {
+                                    id: kindLabel
+                                    anchors.centerIn: parent
+                                    textFormat: Text.PlainText
+                                    text: bubble.modelData.kind || ""
+                                    color: Theme.muted
+                                    font.pixelSize: 10
+                                }
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                wrapMode: Text.Wrap
+                                textFormat: Text.PlainText
+                                color: Theme.text
+                                font.pixelSize: 12
+                                font.bold: bubble.isRunningTool
+                                text: bubble.modelData.title || ""
+                            }
+                            Icon {
+                                visible: bubble.hasDetails
+                                name: bubble.toolExpanded ? "chevron-down" : "chevron-right"
+                                size: 12
+                                color: Theme.muted
+                            }
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            enabled: bubble.hasDetails
+                            cursorShape: bubble.hasDetails ? Qt.PointingHandCursor : Qt.ArrowCursor
+                            onClicked: if (bubble.hasDetails) root.toggleTool(bubble.key, bubble.isFailedTool)
+                        }
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        visible: bubble.hasDetails && !bubble.toolExpanded
+                        leftPadding: 18
+                        elide: Text.ElideRight
+                        textFormat: Text.PlainText
+                        color: Theme.muted
+                        font.pixelSize: 11
+                        text: bubble.toolLocations.length > 0 ? bubble.toolLocations[0]
+                            : root.previewLine(bubble.toolInput) || root.previewLine(bubble.toolOutput)
+                    }
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        visible: bubble.hasDetails && bubble.toolExpanded
+                        spacing: 4
+                        RowLayout {
+                            Layout.fillWidth: true
+                            visible: bubble.toolLocations.length > 0
+                            spacing: 5
+                            Icon {
+                                Layout.alignment: Qt.AlignTop
+                                name: "file"
+                                size: 11
+                                color: Theme.muted
+                            }
+                            Item {
+                                Layout.fillWidth: true
+                                implicitHeight: locText.implicitHeight
+                                TextEdit {
+                                    id: locText
+                                    width: parent.width
+                                    readOnly: true
+                                    selectByMouse: true
+                                    wrapMode: TextEdit.Wrap
+                                    textFormat: TextEdit.PlainText
+                                    font.pixelSize: 11
+                                    color: Theme.muted
+                                    selectionColor: Theme.accentStrong
+                                    selectedTextColor: Theme.textOnAccent
+                                    text: bubble.toolLocations.join("\n")
+                                }
+                            }
+                        }
+                        Label {
+                            visible: bubble.toolInput !== ""
+                            text: "Input"
+                            color: Theme.muted
+                            font.pixelSize: 10
+                            font.bold: true
+                        }
+                        Rectangle {
+                            Layout.fillWidth: true
+                            visible: bubble.toolInput !== ""
+                            implicitHeight: inputEdit.implicitHeight + 10
+                            radius: 4
+                            color: Theme.field
+                            border.width: 1
+                            border.color: Theme.border
+                            TextEdit {
+                                id: inputEdit
+                                anchors { left: parent.left; right: parent.right; top: parent.top; margins: 5 }
+                                readOnly: true
+                                selectByMouse: true
+                                wrapMode: TextEdit.Wrap
+                                textFormat: TextEdit.PlainText
+                                font.family: Qt.platform.os === "windows" ? "Consolas" : "Menlo"
+                                font.pixelSize: 11
+                                color: Theme.text
+                                selectionColor: Theme.accentStrong
+                                selectedTextColor: Theme.textOnAccent
+                                text: bubble.toolInput
+                            }
+                        }
+                        Label {
+                            visible: bubble.toolOutput !== ""
+                            text: "Output"
+                            color: Theme.muted
+                            font.pixelSize: 10
+                            font.bold: true
+                        }
+                        Rectangle {
+                            Layout.fillWidth: true
+                            visible: bubble.toolOutput !== ""
+                            implicitHeight: outputEdit.implicitHeight + 10
+                            radius: 4
+                            color: Theme.field
+                            border.width: 1
+                            border.color: Theme.border
+                            TextEdit {
+                                id: outputEdit
+                                anchors { left: parent.left; right: parent.right; top: parent.top; margins: 5 }
+                                readOnly: true
+                                selectByMouse: true
+                                wrapMode: TextEdit.Wrap
+                                textFormat: TextEdit.PlainText
+                                font.family: Qt.platform.os === "windows" ? "Consolas" : "Menlo"
+                                font.pixelSize: 11
+                                color: bubble.isFailedTool ? "#ff9a9a" : Theme.muted
+                                selectionColor: Theme.accentStrong
+                                selectedTextColor: Theme.textOnAccent
+                                text: bubble.toolOutput
+                            }
+                        }
+                    }
+                }
+
                 // a text edit, so the user can select and copy what the agent said
                 TextEdit {
                     id: body
+                    visible: !bubble.isThought && !bubble.isTool
                     anchors.fill: parent
                     anchors.margins: 6
-                    leftPadding: modelData.role === "tool" ? 18 : 0
                     readOnly: true
                     selectByMouse: true
                     wrapMode: TextEdit.Wrap
                     textFormat: TextEdit.PlainText
-                    font.pixelSize: modelData.role === "thought" || modelData.role === "tool" ? 11 : Theme.fontSize
-                    font.italic: modelData.role === "thought"
-                    color: modelData.role === "agent" || modelData.role === "user" ? Theme.text
-                         : modelData.role === "error" ? "#ff9a9a" : Theme.muted
+                    font.pixelSize: Theme.fontSize
+                    color: bubble.role === "agent" || bubble.role === "user" ? Theme.text
+                         : bubble.role === "error" ? "#ff9a9a" : Theme.muted
                     selectionColor: Theme.accentStrong
                     selectedTextColor: Theme.textOnAccent
-                    text: modelData.queued ? "You (queued): " + modelData.text : modelData.role === "tool" ? modelData.title
-                        : modelData.role === "user" ? "You: " + modelData.text
-                        : modelData.text
+                    text: bubble.modelData.queued ? "You (queued): " + bubble.modelData.text
+                        : bubble.role === "user" ? "You: " + bubble.modelData.text
+                        : (bubble.modelData.text || "")
                     onLinkActivated: link => root.openLink(link)
-                }
-                Icon {
-                    visible: modelData.role === "tool"
-                    x: 6
-                    y: 8
-                    name: modelData.status === "completed" ? "check" : modelData.status === "failed" ? "x" : "ellipsis"
-                    size: 12
-                    color: modelData.status === "failed" ? Theme.danger : Theme.muted
                 }
             }
         }

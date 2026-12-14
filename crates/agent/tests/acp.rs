@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use od_agent::acp::{AcpSession, AgentCommand, ChatEvent, McpEndpoint};
+use od_agent::acp::{AcpSession, AgentCommand, ChatEvent, McpEndpoint, RpcId};
 use od_agent::mcp_servers::{EnvVar, McpServer};
 use serde_json::Value;
 use tokio::sync::mpsc;
@@ -111,10 +111,24 @@ async fn a_turn_streams_asks_permission_refuses_files_and_ends() {
         match next(&mut rx).await {
             ChatEvent::Text(t) => text.push_str(&t),
             ChatEvent::Thought(t) => saw.push(format!("thought:{t}")),
-            ChatEvent::ToolCall { id, title, status } => {
+            ChatEvent::ToolCall {
+                id,
+                title,
+                kind,
+                status,
+                input,
+                locations,
+                ..
+            } => {
+                assert_eq!(kind, "read");
+                assert!(input.contains("selection"), "{input}");
+                assert_eq!(locations, ["opendesigner/od.toml:1"]);
                 saw.push(format!("call:{id}:{title}:{status}"))
             }
-            ChatEvent::ToolUpdate { id, status, .. } => {
+            ChatEvent::ToolUpdate {
+                id, status, output, ..
+            } => {
+                assert_eq!(output.as_deref(), Some("frame hero selected"));
                 saw.push(format!("update:{id}:{}", status.unwrap()))
             }
             ChatEvent::Plan(entries) => {
@@ -132,7 +146,7 @@ async fn a_turn_streams_asks_permission_refuses_files_and_ends() {
                 title,
                 options,
             } => {
-                assert_eq!(request, 900);
+                assert_eq!(request, RpcId::Int(900));
                 assert_eq!(title, "Run a command");
                 assert_eq!(options.len(), 2);
                 assert_eq!(options[0].kind, "allow_once");
@@ -323,7 +337,11 @@ async fn the_users_mcp_servers_are_sent_with_the_session() {
         },
         McpServer {
             name: "plain".into(),
-            command: "/usr/local/bin/server".into(),
+            command: if cfg!(windows) {
+                r"C:\tools\server.exe".into()
+            } else {
+                "/usr/local/bin/server".into()
+            },
             args: Vec::new(),
             env: Vec::new(),
         },
@@ -343,13 +361,23 @@ async fn the_users_mcp_servers_are_sent_with_the_session() {
     assert_eq!(given[1]["name"], "minimax-mcp");
     // the program is sent as the path to the executable, as the ACP stdio transport wants
     let program = given[1]["command"].as_str().unwrap();
-    assert!(program.ends_with("npx"), "{program}");
+    assert!(
+        program.ends_with("npx") || program.ends_with("npx.cmd") || program.ends_with("npx.exe"),
+        "{program}"
+    );
     assert_eq!(given[1]["args"][0], "-y");
     assert_eq!(given[1]["args"][1], "minimax-mcp");
     assert_eq!(given[1]["env"][0]["name"], "MINIMAX_API_KEY");
     assert_eq!(given[1]["env"][0]["value"], "secret");
     assert_eq!(given[2]["name"], "plain");
-    assert_eq!(given[2]["command"], "/usr/local/bin/server");
+    assert_eq!(
+        given[2]["command"],
+        if cfg!(windows) {
+            r"C:\tools\server.exe"
+        } else {
+            "/usr/local/bin/server"
+        }
+    );
     assert_eq!(given[2]["args"].as_array().unwrap().len(), 0);
     assert_eq!(given[2]["env"].as_array().unwrap().len(), 0);
     session.shutdown().await;

@@ -465,10 +465,11 @@ mod tests {
 
     #[test]
     fn symlinked_exports_are_refused() {
-        let tmp = tempfile::tempdir().unwrap();
+        #[cfg(unix)]
         let elsewhere = tempfile::tempdir().unwrap();
         #[cfg(unix)]
         {
+            let tmp = tempfile::tempdir().unwrap();
             std::os::unix::fs::symlink(elsewhere.path(), tmp.path().join("exports")).unwrap();
             assert!(ensure_not_linked(tmp.path(), "a.png").is_err());
         }

@@ -67,7 +67,7 @@ Rectangle {
                         Image {
                             Layout.preferredWidth: 46
                             Layout.preferredHeight: 46
-                            source: modelData.file ? "file://" + modelData.file : ""
+                            source: modelData.file_url || ""
                             sourceSize.width: 92
                             sourceSize.height: 92
                             fillMode: Image.PreserveAspectCrop

@@ -21,7 +21,7 @@ Rectangle {
         if (!o.exists) return ""
         if (o.kind === "frame") return editor.renderFrameImage(o.target, 480)
         if (o.kind === "video") return editor.videoPreview(o.target, 0, 480)
-        return o.file ? "file://" + o.file : ""
+        return o.file_url || ""
     }
 
     ColumnLayout {

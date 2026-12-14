@@ -5,22 +5,68 @@
 
 use std::sync::Arc;
 
-use od_agent::acp::{AcpSession, AgentCommand, ChatEvent, McpEndpoint};
+use od_agent::acp::{AcpSession, AgentCommand, ChatEvent, McpEndpoint, RpcId};
 use od_agent::mcp_servers::McpServer;
 use serde_json::{Value, json};
 use tokio::runtime::Runtime;
 use tokio::sync::mpsc;
 
-/// What reaches the editor from the connection.
-pub enum ChatInput {
-    /// The agent finished starting (or failed to).
+enum ChatInputKind {
     Started(Result<AcpSession, String>),
     Event(ChatEvent),
+}
+
+/// What reaches the editor from the connection, tagged with the session generation that sent it
+/// so stale shut-down events from a previous session never corrupt a newer one.
+pub struct ChatInput {
+    generation: u64,
+    kind: ChatInputKind,
+}
+
+impl ChatInput {
+    fn started(generation: u64, result: Result<AcpSession, String>) -> Self {
+        Self {
+            generation,
+            kind: ChatInputKind::Started(result),
+        }
+    }
+
+    fn event(generation: u64, event: ChatEvent) -> Self {
+        Self {
+            generation,
+            kind: ChatInputKind::Event(event),
+        }
+    }
 }
 
 pub type ChatHook = Arc<dyn Fn(ChatInput) + Send + Sync>;
 
 const MAX_MESSAGES: usize = 400;
+
+fn take_next_wanted(
+    wanted: &mut Vec<(String, String)>,
+    config: &[od_agent::acp::ConfigOption],
+) -> Vec<(String, String)> {
+    if wanted.is_empty() || config.is_empty() {
+        return Vec::new();
+    }
+    if let Some(pos) = wanted.iter().position(|(cat, _)| cat == "model") {
+        let (_, value) = wanted.remove(pos);
+        if let Some(o) = config.iter().find(|o| o.category == "model") {
+            if o.current != value && o.choices.iter().any(|c| c.value == value) {
+                return vec![(o.id.clone(), value)];
+            }
+        }
+    }
+    std::mem::take(wanted)
+        .into_iter()
+        .filter_map(|(cat, value)| {
+            let o = config.iter().find(|o| o.category == cat)?;
+            (o.current != value && o.choices.iter().any(|c| c.value == value))
+                .then(|| (o.id.clone(), value))
+        })
+        .collect()
+}
 
 /// What every in-app session starts with, so the quality bar applies whether or not the agent
 /// has the skill installed (`od_agent::playbook`).
@@ -93,6 +139,8 @@ pub struct Chat {
     commands: Vec<od_agent::acp::SlashCommand>,
     /// The MCP servers the user added, which the agent may call as well.
     servers: Vec<McpServer>,
+    /// Incremented on every `stop()` / `start()` so stale async tasks/events are ignored.
+    generation: u64,
 }
 
 /// A coding agent the chat knows how to start.
@@ -103,8 +151,8 @@ struct Preset {
     needs: &'static [&'static str],
 }
 
-/// Agents that speak ACP, most direct first. `omp`, `gemini` and `opencode` serve it themselves;
-/// the other two run through the adapters their vendors publish.
+/// Agents that speak ACP, most direct first. `omp`, `gemini`, `agy` and `opencode` serve it
+/// themselves; the other two run through the adapters their vendors publish.
 const PRESETS: &[Preset] = &[
     Preset {
         label: "omp",
@@ -125,6 +173,11 @@ const PRESETS: &[Preset] = &[
         label: "Gemini CLI",
         command: "gemini --acp",
         needs: &["gemini"],
+    },
+    Preset {
+        label: "Antigravity CLI",
+        command: "agy acp",
+        needs: &["agy"],
     },
     Preset {
         label: "opencode",
@@ -293,6 +346,7 @@ impl Chat {
             config: Vec::new(),
             commands: Vec::new(),
             servers: Vec::new(),
+            generation: 0,
         })
     }
 
@@ -321,26 +375,24 @@ impl Chat {
         self.permission = None;
         self.plan.clear();
         self.first_prompt = true;
-        self.waiting_prompt = None;
-        self.wanted.clear();
-        self.queued.clear();
         self.config.clear();
         self.commands.clear();
         self.servers = servers.clone();
         self.status = Status::Starting;
+        let generation = self.generation;
         let (tx, mut rx) = mpsc::unbounded_channel::<ChatEvent>();
         self.events = Some(tx.clone());
         let forward = Arc::clone(&hook);
         self.runtime.spawn(async move {
             while let Some(event) = rx.recv().await {
-                forward(ChatInput::Event(event));
+                forward(ChatInput::event(generation, event));
             }
         });
         self.runtime.spawn(async move {
             let started = AcpSession::start(&command, &mcp, &servers, tx)
                 .await
                 .map_err(|e| e.to_string());
-            hook(ChatInput::Started(started));
+            hook(ChatInput::started(generation, started));
         });
     }
 
@@ -361,28 +413,14 @@ impl Chat {
     }
 
     fn apply_wanted(&mut self) {
-        if self.session.is_none() || self.wanted.is_empty() {
+        if self.session.is_none() || self.wanted.is_empty() || self.config.is_empty() {
             return;
         }
-        let todo: Vec<(String, String)> = self
-            .wanted
-            .iter()
-            .filter_map(|(cat, value)| {
-                let o = self.config.iter().find(|o| &o.category == cat)?;
-                o.choices
-                    .iter()
-                    .any(|c| &c.value == value)
-                    .then(|| (o.id.clone(), value.clone()))
-            })
-            .collect();
+        let todo = take_next_wanted(&mut self.wanted, &self.config);
         for (id, value) in todo {
             if let Err(e) = self.set_config(&id, &value) {
                 self.push(json!({"role": "error", "text": e}));
             }
-        }
-        // once the agent has told us what it offers, what it does not offer is dropped
-        if !self.config.is_empty() {
-            self.wanted.clear();
         }
     }
 
@@ -445,7 +483,7 @@ impl Chat {
     }
 
     /// Answers the pending permission request with `option` (`None` cancels it).
-    pub fn answer(&mut self, request: u64, option: Option<&str>) -> Result<(), String> {
+    pub fn answer(&mut self, request: RpcId, option: Option<&str>) -> Result<(), String> {
         let session = self.session.as_ref().ok_or("the chat is not connected")?;
         session.answer_permission(request, option);
         self.permission = None;
@@ -485,7 +523,7 @@ impl Chat {
         self.auto_allow = on;
         if on {
             if let Some(p) = self.permission.clone() {
-                let request = p["request"].as_str().and_then(|r| r.parse::<u64>().ok());
+                let request = p["request"].as_str().and_then(|r| RpcId::decode(r).ok());
                 let option = best_allow(p["options"].as_array());
                 if let (Some(request), Some(option), Some(session)) =
                     (request, option, self.session.as_ref())
@@ -498,18 +536,32 @@ impl Chat {
     }
 
     pub fn stop(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
         if let Some(session) = self.session.take() {
             self.runtime.spawn(async move { session.shutdown().await });
         }
         self.events = None;
         self.permission = None;
+        self.waiting_prompt = None;
+        self.wanted.clear();
+        self.queued.clear();
         self.status = Status::Off;
     }
 
     /// Folds something the connection reported into the conversation.
     pub fn apply(&mut self, input: ChatInput) {
-        match input {
-            ChatInput::Started(Ok(session)) => {
+        if input.generation != self.generation {
+            if let ChatInputKind::Started(Ok(session)) = input.kind {
+                self.runtime.spawn(async move { session.shutdown().await });
+            }
+            return;
+        }
+        match input.kind {
+            ChatInputKind::Started(Ok(session)) => {
+                if self.status != Status::Starting || self.events.is_none() {
+                    self.runtime.spawn(async move { session.shutdown().await });
+                    return;
+                }
                 self.session = Some(Arc::new(session));
                 self.status = Status::Ready;
                 self.apply_wanted();
@@ -541,12 +593,12 @@ impl Chat {
                     }
                 }
             }
-            ChatInput::Started(Err(message)) => {
+            ChatInputKind::Started(Err(message)) => {
                 self.status = Status::Off;
                 self.events = None;
                 self.push(json!({"role": "error", "text": message}));
             }
-            ChatInput::Event(event) => self.event(event),
+            ChatInputKind::Event(event) => self.event(event),
         }
     }
 
@@ -560,22 +612,70 @@ impl Chat {
                     .map(|e| json!({"content": e.content, "status": e.status, "priority": e.priority}))
                     .collect();
             }
-            ChatEvent::ToolCall { id, title, status } => {
-                self.push(json!({"role": "tool", "id": id, "title": title, "status": status}));
+            ChatEvent::ToolCall {
+                id,
+                title,
+                kind,
+                status,
+                input,
+                output,
+                locations,
+            } => {
+                self.push(json!({
+                    "role": "tool",
+                    "id": id,
+                    "title": title,
+                    "kind": kind,
+                    "status": status,
+                    "input": input,
+                    "output": output,
+                    "locations": locations,
+                }));
             }
-            ChatEvent::ToolUpdate { id, title, status } => {
+            ChatEvent::ToolUpdate {
+                id,
+                title,
+                kind,
+                status,
+                input,
+                output,
+                locations,
+            } => {
                 if let Some(m) = self
                     .messages
                     .iter_mut()
                     .rev()
                     .find(|m| m["role"] == "tool" && m["id"] == id.as_str())
                 {
-                    if let Some(t) = title {
+                    if let Some(t) = title.filter(|s| !s.is_empty()) {
                         m["title"] = json!(t);
+                    }
+                    if let Some(k) = kind.filter(|s| !s.is_empty()) {
+                        m["kind"] = json!(k);
                     }
                     if let Some(s) = status {
                         m["status"] = json!(s);
                     }
+                    if let Some(i) = input.filter(|s| !s.is_empty()) {
+                        m["input"] = json!(i);
+                    }
+                    if let Some(o) = output.filter(|s| !s.is_empty()) {
+                        m["output"] = json!(o);
+                    }
+                    if let Some(l) = locations.filter(|v| !v.is_empty()) {
+                        m["locations"] = json!(l);
+                    }
+                } else {
+                    self.push(json!({
+                        "role": "tool",
+                        "id": id,
+                        "title": title.unwrap_or_else(|| "tool call".into()),
+                        "kind": kind.unwrap_or_default(),
+                        "status": status.unwrap_or_else(|| "in_progress".into()),
+                        "input": input.unwrap_or_default(),
+                        "output": output.unwrap_or_default(),
+                        "locations": locations.unwrap_or_default(),
+                    }));
                 }
             }
             ChatEvent::Permission {
@@ -597,7 +697,7 @@ impl Chat {
                     }
                 }
                 self.permission = Some(json!({
-                    "request": request.to_string(), "title": title, "options": options,
+                    "request": request.encode(), "title": title, "options": options,
                 }));
             }
             ChatEvent::TurnEnded(reason) => {
@@ -626,6 +726,7 @@ impl Chat {
                 if let Some(o) = self.config.iter_mut().find(|o| o.id == id) {
                     o.current = value;
                 }
+                self.apply_wanted();
             }
             ChatEvent::Commands(list) => self.commands = list,
             ChatEvent::Notice {
@@ -663,14 +764,84 @@ impl Chat {
         self.push(json!({"role": role, "text": text}));
     }
 
+    /// Live summary of the current turn (since the last user message).
+    fn turn_summary(&self) -> (String, Value) {
+        let start = self
+            .messages
+            .iter()
+            .rposition(|m| m["role"] == "user" && m["queued"] != true)
+            .map_or(0, |i| i + 1);
+        let turn = &self.messages[start..];
+        let mut tools_total = 0usize;
+        let mut tools_done = 0usize;
+        let mut tools_running = 0usize;
+        let mut thoughts = 0usize;
+        let mut active_tool: Option<&str> = None;
+
+        for m in turn {
+            match m["role"].as_str() {
+                Some("thought") => thoughts += 1,
+                Some("tool") => {
+                    tools_total += 1;
+                    match m["status"].as_str().unwrap_or("") {
+                        "completed" | "failed" => tools_done += 1,
+                        _ => {
+                            tools_running += 1;
+                            if let Some(title) = m["title"].as_str().filter(|t| !t.is_empty()) {
+                                active_tool = Some(title);
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        let activity = if self.status != Status::Busy {
+            String::new()
+        } else if let Some(title) = active_tool {
+            format!("Running: {title}")
+        } else {
+            match turn.last().and_then(|m| m["role"].as_str()) {
+                Some("thought") => "Thinking…".into(),
+                Some("agent") => "Writing response…".into(),
+                _ => "The agent is working…".into(),
+            }
+        };
+
+        (
+            activity,
+            json!({
+                "tools_total": tools_total,
+                "tools_done": tools_done,
+                "tools_running": tools_running,
+                "thoughts": thoughts,
+            }),
+        )
+    }
+
     /// What the panel shows before any chat was started.
     pub fn idle_view() -> Value {
-        json!({"status": "off", "messages": [], "permission": null, "plan": [], "auto_allow": false, "queued": 0, "config": [], "commands": []})
+        json!({
+            "status": "off",
+            "activity": "",
+            "turn_stats": {"tools_total": 0, "tools_done": 0, "tools_running": 0, "thoughts": 0},
+            "messages": [],
+            "permission": null,
+            "plan": [],
+            "auto_allow": false,
+            "queued": 0,
+            "config": [],
+            "commands": []
+        })
     }
 
     pub fn view(&self) -> Value {
+        let (activity, turn_stats) = self.turn_summary();
         json!({
             "status": self.status.name(),
+            "activity": activity,
+            "turn_stats": turn_stats,
             "messages": self.messages,
             "permission": self.permission,
             "plan": self.plan,
@@ -738,6 +909,34 @@ mod tests {
         );
     }
 
+    #[test]
+    fn presets_include_antigravity_cli_and_existing_agents() {
+        let rows: Vec<Value> = serde_json::from_str(&presets_json()).unwrap();
+        for label in [
+            "omp",
+            "Claude Code",
+            "Codex",
+            "Gemini CLI",
+            "Antigravity CLI",
+            "opencode",
+            "Other",
+        ] {
+            assert!(
+                rows.iter().any(|r| r["label"] == label),
+                "missing preset {label}"
+            );
+        }
+        let agy = rows
+            .iter()
+            .find(|r| r["label"] == "Antigravity CLI")
+            .unwrap();
+        assert_eq!(agy["command"], "agy acp");
+        assert_eq!(
+            split_command("agy acp").unwrap(),
+            ("agy".to_string(), vec!["acp".to_string()])
+        );
+    }
+
     fn chat() -> Chat {
         Chat::new().unwrap()
     }
@@ -763,15 +962,18 @@ mod tests {
             status: status.into(),
             priority: "medium".into(),
         };
-        c.apply(ChatInput::Event(ChatEvent::Plan(vec![
-            entry("Look", "in_progress"),
-            entry("Change", "pending"),
-        ])));
+        c.apply(ChatInput::event(
+            c.generation,
+            ChatEvent::Plan(vec![
+                entry("Look", "in_progress"),
+                entry("Change", "pending"),
+            ]),
+        ));
         assert_eq!(c.view()["plan"].as_array().map(Vec::len), Some(2));
-        c.apply(ChatInput::Event(ChatEvent::Plan(vec![entry(
-            "Look",
-            "completed",
-        )])));
+        c.apply(ChatInput::event(
+            c.generation,
+            ChatEvent::Plan(vec![entry("Look", "completed")]),
+        ));
         let v = c.view();
         assert_eq!(v["plan"][0]["status"], "completed");
         assert_eq!(
@@ -789,23 +991,57 @@ mod tests {
     fn streamed_text_joins_tool_calls_update_in_place_and_turns_return_to_ready() {
         let mut c = chat();
         c.status = Status::Busy;
-        c.apply(ChatInput::Event(ChatEvent::Thought("hm".into())));
-        c.apply(ChatInput::Event(ChatEvent::Text("Hel".into())));
-        c.apply(ChatInput::Event(ChatEvent::Text("lo".into())));
-        c.apply(ChatInput::Event(ChatEvent::ToolCall {
-            id: "t1".into(),
-            title: "get_guidance".into(),
-            status: "pending".into(),
-        }));
-        c.apply(ChatInput::Event(ChatEvent::ToolUpdate {
-            id: "t1".into(),
-            title: None,
-            status: Some("completed".into()),
-        }));
-        c.apply(ChatInput::Event(ChatEvent::Text("Done.".into())));
-        c.apply(ChatInput::Event(ChatEvent::TurnEnded("end_turn".into())));
+        c.apply(ChatInput::event(
+            c.generation,
+            ChatEvent::Thought("hm".into()),
+        ));
+        assert_eq!(c.view()["activity"], "Thinking…");
+        c.apply(ChatInput::event(
+            c.generation,
+            ChatEvent::Text("Hel".into()),
+        ));
+        c.apply(ChatInput::event(c.generation, ChatEvent::Text("lo".into())));
+        assert_eq!(c.view()["activity"], "Writing response…");
+        c.apply(ChatInput::event(
+            c.generation,
+            ChatEvent::ToolCall {
+                id: "t1".into(),
+                title: "get_guidance".into(),
+                kind: "read".into(),
+                status: "pending".into(),
+                input: r#"{"include": "selection"}"#.into(),
+                output: String::new(),
+                locations: vec!["opendesigner/od.toml:1".into()],
+            },
+        ));
+        assert_eq!(c.view()["activity"], "Running: get_guidance");
+        assert_eq!(c.view()["turn_stats"]["tools_running"], 1);
+        c.apply(ChatInput::event(
+            c.generation,
+            ChatEvent::ToolUpdate {
+                id: "t1".into(),
+                title: None,
+                kind: None,
+                status: Some("completed".into()),
+                input: None,
+                output: Some("frame hero selected".into()),
+                locations: None,
+            },
+        ));
+        c.apply(ChatInput::event(
+            c.generation,
+            ChatEvent::Text("Done.".into()),
+        ));
+        c.apply(ChatInput::event(
+            c.generation,
+            ChatEvent::TurnEnded("end_turn".into()),
+        ));
         let v = c.view();
         assert_eq!(v["status"], "ready");
+        assert_eq!(v["activity"], "");
+        assert_eq!(v["turn_stats"]["tools_total"], 1);
+        assert_eq!(v["turn_stats"]["tools_done"], 1);
+        assert_eq!(v["turn_stats"]["tools_running"], 0);
         let roles: Vec<&str> = v["messages"]
             .as_array()
             .unwrap()
@@ -815,21 +1051,71 @@ mod tests {
         assert_eq!(roles, ["thought", "agent", "tool", "agent"]);
         assert_eq!(v["messages"][1]["text"], "Hello");
         assert_eq!(v["messages"][2]["status"], "completed");
+        assert_eq!(v["messages"][2]["kind"], "read");
+        assert!(
+            v["messages"][2]["input"]
+                .as_str()
+                .unwrap()
+                .contains("selection")
+        );
+        assert_eq!(v["messages"][2]["output"], "frame hero selected");
+        assert_eq!(v["messages"][2]["locations"][0], "opendesigner/od.toml:1");
+    }
+
+    #[test]
+    fn tool_update_without_prior_call_adds_an_action_card_and_updates_later() {
+        let mut c = chat();
+        c.push(json!({"role": "user", "text": "go"}));
+        c.status = Status::Busy;
+        c.apply(ChatInput::event(
+            c.generation,
+            ChatEvent::ToolUpdate {
+                id: "u1".into(),
+                title: Some("Read file".into()),
+                kind: Some("read".into()),
+                status: Some("in_progress".into()),
+                input: Some("SKILL.md".into()),
+                output: None,
+                locations: Some(vec!["SKILL.md".into()]),
+            },
+        ));
+        assert_eq!(c.view()["activity"], "Running: Read file");
+        c.apply(ChatInput::event(
+            c.generation,
+            ChatEvent::ToolUpdate {
+                id: "u1".into(),
+                title: None,
+                kind: None,
+                status: Some("completed".into()),
+                input: None,
+                output: Some("ok".into()),
+                locations: None,
+            },
+        ));
+        let msg = &c.view()["messages"][1];
+        assert_eq!(msg["title"], "Read file");
+        assert_eq!(msg["input"], "SKILL.md");
+        assert_eq!(msg["output"], "ok");
+        assert_eq!(msg["locations"][0], "SKILL.md");
+        assert_eq!(c.view()["turn_stats"]["tools_done"], 1);
     }
 
     #[test]
     fn a_permission_request_waits_for_the_user_and_failures_are_shown() {
         let mut c = chat();
         c.status = Status::Busy;
-        c.apply(ChatInput::Event(ChatEvent::Permission {
-            request: 7,
-            title: "Run a command".into(),
-            options: vec![PermissionOption {
-                id: "yes".into(),
-                name: "Allow".into(),
-                kind: "allow_once".into(),
-            }],
-        }));
+        c.apply(ChatInput::event(
+            c.generation,
+            ChatEvent::Permission {
+                request: RpcId::Int(7),
+                title: "Run a command".into(),
+                options: vec![PermissionOption {
+                    id: "yes".into(),
+                    name: "Allow".into(),
+                    kind: "allow_once".into(),
+                }],
+            },
+        ));
         let v = c.view();
         assert_eq!(v["permission"]["request"], "7");
         assert_eq!(v["permission"]["options"][0]["id"], "yes");
@@ -839,7 +1125,10 @@ mod tests {
         );
         assert_eq!(c.view()["queued"], 1);
 
-        c.apply(ChatInput::Event(ChatEvent::Failed("rate limited".into())));
+        c.apply(ChatInput::event(
+            c.generation,
+            ChatEvent::Failed("rate limited".into()),
+        ));
         let v = c.view();
         assert_eq!(v["status"], "ready");
         assert!(v["permission"].is_null());
@@ -851,7 +1140,10 @@ mod tests {
                 .any(|m| m["role"] == "error")
         );
 
-        c.apply(ChatInput::Event(ChatEvent::Exited("exit status: 1".into())));
+        c.apply(ChatInput::event(
+            c.generation,
+            ChatEvent::Exited("exit status: 1".into()),
+        ));
         assert_eq!(c.view()["status"], "off");
         assert!(
             c.send("hello?").is_err(),
@@ -886,7 +1178,10 @@ mod tests {
     fn a_failed_start_leaves_the_chat_off_with_the_reason() {
         let mut c = chat();
         c.status = Status::Starting;
-        c.apply(ChatInput::Started(Err("cannot start \"x\"".into())));
+        c.apply(ChatInput::started(
+            c.generation,
+            Err("cannot start \"x\"".into()),
+        ));
         let v = c.view();
         assert_eq!(v["status"], "off");
         assert!(
@@ -898,8 +1193,115 @@ mod tests {
     }
 
     #[test]
+    fn stale_exit_from_previous_session_does_not_clear_new_session_events() {
+        let mut c = chat();
+        c.stop();
+        assert_eq!(c.generation, 1);
+        let (tx, _rx) = mpsc::unbounded_channel();
+        c.events = Some(tx);
+        c.status = Status::Starting;
+
+        c.apply(ChatInput::event(
+            0,
+            ChatEvent::Exited("exit status: 1".into()),
+        ));
+
+        assert_eq!(c.view()["status"], "starting");
+        assert!(c.view()["messages"].as_array().unwrap().is_empty());
+        assert!(c.events.is_some());
+    }
+
+    #[test]
+    fn stale_started_error_after_stop_is_ignored() {
+        let mut c = chat();
+        let old_gen = c.generation;
+        c.stop();
+        c.apply(ChatInput::started(old_gen, Err("late failure".into())));
+        assert_eq!(c.view()["status"], "off");
+        assert!(c.view()["messages"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn string_permission_id_encodes_with_type_and_decodes_back() {
+        let mut c = chat();
+        c.status = Status::Busy;
+        c.apply(ChatInput::event(
+            c.generation,
+            ChatEvent::Permission {
+                request: RpcId::Str("1".into()),
+                title: "Read SKILL.md".into(),
+                options: vec![PermissionOption {
+                    id: "allow".into(),
+                    name: "Allow".into(),
+                    kind: "allow_once".into(),
+                }],
+            },
+        ));
+        let encoded = c.view()["permission"]["request"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert_eq!(encoded, "\"1\"");
+        assert_eq!(RpcId::decode(&encoded).unwrap(), RpcId::Str("1".into()));
+    }
+
+    #[test]
     fn a_setting_cannot_be_changed_when_the_chat_is_not_connected() {
         let mut chat = Chat::new().unwrap();
         assert!(chat.set_config("model", "other").is_err());
+    }
+
+    #[test]
+    fn wanted_applies_model_before_effort_and_skips_unoffered_effort() {
+        use od_agent::acp::{ConfigChoice, ConfigOption, ConfigVia};
+        let choice = |v: &str| ConfigChoice {
+            value: v.into(),
+            name: v.into(),
+            description: String::new(),
+        };
+        let model_opt = |cur: &str| ConfigOption {
+            id: "model".into(),
+            name: "Model".into(),
+            category: "model".into(),
+            current: cur.into(),
+            choices: vec![choice("neon"), choice("orch")],
+            via: ConfigVia::Option,
+        };
+        let effort_opt = ConfigOption {
+            id: "thought_level".into(),
+            name: "Thinking Level".into(),
+            category: "thought_level".into(),
+            current: "low".into(),
+            choices: vec![choice("low"), choice("high")],
+            via: ConfigVia::Option,
+        };
+
+        // switching to a model that does not offer `thought_level` drops effort on the next step
+        let mut wanted = vec![
+            ("model".into(), "orch".into()),
+            ("thought_level".into(), "high".into()),
+        ];
+        assert_eq!(
+            take_next_wanted(&mut wanted, &[model_opt("neon"), effort_opt.clone()]),
+            vec![("model".into(), "orch".into())]
+        );
+        assert_eq!(wanted, vec![("thought_level".into(), "high".into())]);
+        assert!(take_next_wanted(&mut wanted, &[model_opt("orch")]).is_empty());
+        assert!(wanted.is_empty());
+
+        // switching to a model that keeps `thought_level` applies effort in the second step
+        let mut wanted = vec![
+            ("model".into(), "orch".into()),
+            ("thought_level".into(), "high".into()),
+        ];
+        assert_eq!(
+            take_next_wanted(&mut wanted, &[model_opt("neon"), effort_opt.clone()]),
+            vec![("model".into(), "orch".into())]
+        );
+        assert_eq!(
+            take_next_wanted(&mut wanted, &[model_opt("orch"), effort_opt]),
+            vec![("thought_level".into(), "high".into())]
+        );
+        assert!(wanted.is_empty());
     }
 }

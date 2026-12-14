@@ -57,6 +57,18 @@ pub const TARGETS: &[Target] = &[
         detect: &[".omp"],
         source: "https://github.com/can1357/oh-my-pi (its skills.md doc: native provider: ~/.omp/agent/skills/<name>/SKILL.md; it also reads ~/.agents/skills and ~/.claude/skills, and drops a same-named identical copy)",
     },
+    Target {
+        id: "antigravity",
+        label: "Antigravity CLI",
+        readers: &["Antigravity CLI"],
+        skills_dir: ".gemini/config/skills",
+        detect: &[
+            ".gemini/antigravity",
+            ".gemini/antigravity-cli",
+            ".gemini/config",
+        ],
+        source: "https://antigravity.google/docs/skills (Global: ~/.gemini/config/skills/<skill-name>/SKILL.md)",
+    },
 ];
 
 pub fn find_target(id: &str) -> Option<&'static Target> {
@@ -89,6 +101,15 @@ fn sha256_hex(bytes: &[u8]) -> String {
         .collect()
 }
 
+fn playbook_file(path: &'static str, topic: &str) -> SkillFile {
+    SkillFile {
+        path,
+        contents: playbook::topic(topic)
+            .unwrap_or_default()
+            .replace("\r\n", "\n"),
+    }
+}
+
 /// Every file of the skill, generated from the tool definitions and the store presets so the text
 /// cannot drift from what the server accepts.
 pub fn generate() -> Vec<SkillFile> {
@@ -109,76 +130,23 @@ pub fn generate() -> Vec<SkillFile> {
             path: "references/style-guide.md",
             contents: STYLE_GUIDE.to_string(),
         },
-        SkillFile {
-            path: "references/design-direction.md",
-            contents: playbook::topic("design").unwrap_or_default().to_string(),
-        },
-        SkillFile {
-            path: "references/style-directions.md",
-            contents: playbook::topic("style").unwrap_or_default().to_string(),
-        },
-        SkillFile {
-            path: "references/video-direction.md",
-            contents: playbook::topic("video").unwrap_or_default().to_string(),
-        },
-        SkillFile {
-            path: "references/motion-playbook.md",
-            contents: playbook::topic("motion").unwrap_or_default().to_string(),
-        },
-        SkillFile {
-            path: "references/three-d-devices.md",
-            contents: playbook::topic("3d").unwrap_or_default().to_string(),
-        },
-        SkillFile {
-            path: "references/logo-design.md",
-            contents: playbook::topic("logo").unwrap_or_default().to_string(),
-        },
-        SkillFile {
-            path: "references/formats.md",
-            contents: playbook::topic("formats").unwrap_or_default().to_string(),
-        },
-        SkillFile {
-            path: "references/growth-playbook.md",
-            contents: playbook::topic("growth").unwrap_or_default().to_string(),
-        },
-        SkillFile {
-            path: "references/blocks-playbook.md",
-            contents: playbook::topic("blocks").unwrap_or_default().to_string(),
-        },
-        SkillFile {
-            path: "references/characters-playbook.md",
-            contents: playbook::topic("characters")
-                .unwrap_or_default()
-                .to_string(),
-        },
-        SkillFile {
-            path: "references/illustrated-explainer.md",
-            contents: playbook::topic("explainer").unwrap_or_default().to_string(),
-        },
-        SkillFile {
-            path: "references/scenery-playbook.md",
-            contents: playbook::topic("scenery").unwrap_or_default().to_string(),
-        },
-        SkillFile {
-            path: "references/review-playbook.md",
-            contents: playbook::topic("review").unwrap_or_default().to_string(),
-        },
-        SkillFile {
-            path: "references/sketch-playbook.md",
-            contents: playbook::topic("sketch").unwrap_or_default().to_string(),
-        },
-        SkillFile {
-            path: "references/style-packs.md",
-            contents: playbook::topic("packs").unwrap_or_default().to_string(),
-        },
-        SkillFile {
-            path: "references/scene-build.md",
-            contents: playbook::topic("build").unwrap_or_default().to_string(),
-        },
-        SkillFile {
-            path: "references/code-playbook.md",
-            contents: playbook::topic("code").unwrap_or_default().to_string(),
-        },
+        playbook_file("references/design-direction.md", "design"),
+        playbook_file("references/style-directions.md", "style"),
+        playbook_file("references/video-direction.md", "video"),
+        playbook_file("references/motion-playbook.md", "motion"),
+        playbook_file("references/three-d-devices.md", "3d"),
+        playbook_file("references/logo-design.md", "logo"),
+        playbook_file("references/formats.md", "formats"),
+        playbook_file("references/growth-playbook.md", "growth"),
+        playbook_file("references/blocks-playbook.md", "blocks"),
+        playbook_file("references/characters-playbook.md", "characters"),
+        playbook_file("references/illustrated-explainer.md", "explainer"),
+        playbook_file("references/scenery-playbook.md", "scenery"),
+        playbook_file("references/review-playbook.md", "review"),
+        playbook_file("references/sketch-playbook.md", "sketch"),
+        playbook_file("references/style-packs.md", "packs"),
+        playbook_file("references/scene-build.md", "build"),
+        playbook_file("references/code-playbook.md", "code"),
     ]
 }
 

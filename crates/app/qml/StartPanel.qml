@@ -48,7 +48,7 @@ ScrollView {
         const last = editor.chatLastCommand()
         const at = presets.findIndex(p => p.command === last)
         if (last !== "" && at >= 0) agentBox.currentIndex = at
-        if (recent.length > 0) choose("file://" + recent[0].folder)
+        if (recent.length > 0) choose(recent[0].folder)
     }
 
     DirectionPicker {
@@ -211,7 +211,7 @@ ScrollView {
                 delegate: Btn {
                     required property var modelData
                     text: modelData.name
-                    onClicked: root.choose("file://" + modelData.folder)
+                    onClicked: root.choose(modelData.folder)
                     ToolTip.visible: hovered
                     ToolTip.text: modelData.folder
                 }

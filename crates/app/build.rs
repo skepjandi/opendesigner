@@ -6,6 +6,9 @@ use cxx_qt_build::{CxxQtBuilder, QmlFile, QmlModule};
 const QT_MODULES: &[&str] = &["Network", "Quick", "Multimedia", "WebEngineQuick"];
 
 fn main() {
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        println!("cargo:rustc-link-arg-bins=/STACK:8388608");
+    }
     // The logo has one source of truth: assets/logo.svg. It is copied next to the QML so it can be
     // part of the QML module's resources.
     println!("cargo:rerun-if-changed=../../assets/logo.svg");

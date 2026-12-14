@@ -38,7 +38,7 @@ Rectangle {
     function render() {
         if (!shown || !shown.exists) { picture = ""; return }
         if (shown.kind === "frame") picture = editor.renderFrameImage(shown.target, stage)
-        else if (shown.kind === "image") picture = shown.file ? "file://" + shown.file : ""
+        else if (shown.kind === "image") picture = shown.file_url || ""
         else if (!playing) picture = editor.videoPreview(shown.target, playhead, Math.min(stage, 960))
     }
     function indexAt(ms) { return Math.min(Math.floor(ms * pv.fps / 1000), pv.total - 1) }

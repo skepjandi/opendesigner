@@ -90,7 +90,8 @@ fn describe(ws: &Workspace, kind: Kind, target: &str) -> Option<Value> {
             let (w, h) = od_render::image_dimensions(&path).ok()?;
             Some(
                 json!({"name": target.trim_start_matches("media/"), "width": w, "height": h,
-                "file": path.display().to_string()}),
+                "file": path.display().to_string(),
+                "file_url": crate::preview::file_url(&path)}),
             )
         }
     }

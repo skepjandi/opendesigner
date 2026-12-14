@@ -182,10 +182,30 @@ fn forget_older_mixes(dir: &Path, keep: &Path) {
     }
 }
 
-/// `file://` URL of an absolute path (what a QML media player takes).
-fn file_url(path: &Path) -> String {
+/// `file://` URL of an absolute path (what a QML media player or `Image` takes).
+pub(crate) fn file_url(path: &Path) -> String {
+    let raw = path.to_string_lossy().replace('\\', "/");
+    let bytes = raw.as_bytes();
     let mut url = String::from("file://");
-    for byte in path.to_string_lossy().bytes() {
+    let rest = if bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && bytes[2] == b'/'
+    {
+        url.push('/');
+        url.push(char::from(bytes[0]));
+        url.push(':');
+        &raw[2..]
+    } else if raw.starts_with("//") {
+        // UNC paths already begin with `//server/share`.
+        raw.as_str()
+    } else if raw.starts_with('/') {
+        raw.as_str()
+    } else {
+        url.push('/');
+        raw.as_str()
+    };
+    for byte in rest.bytes() {
         match byte {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'/' | b'-' | b'_' | b'.' | b'~' => {
                 url.push(char::from(byte));
@@ -254,6 +274,10 @@ mod tests {
         assert_eq!(
             file_url(Path::new("/tmp/a b/é.wav")),
             "file:///tmp/a%20b/%C3%A9.wav"
+        );
+        assert_eq!(
+            file_url(Path::new(r"C:\Users\My Name\mix.wav")),
+            "file:///C:/Users/My%20Name/mix.wav"
         );
     }
 

@@ -4,7 +4,7 @@ description: "Design images and make videos (app store and Google Play screensho
 license: MPL-2.0
 compatibility: "Needs the OpenDesigner editor (or `opendesigner serve-mcp <project>`) running and connected as the MCP server named opendesigner."
 metadata:
-  version: "0.0.1"
+  version: "0.0.2"
 ---
 
 # OpenDesigner

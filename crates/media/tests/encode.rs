@@ -1,6 +1,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use od_media::{EncodeSettings, Ffmpeg, MediaError, VideoWriter};
+#[cfg(unix)]
+use od_media::MediaError;
+use od_media::{EncodeSettings, Ffmpeg, VideoWriter};
 
 /// A stand-in for ffmpeg: it answers `-version` and `-encoders`, and otherwise copies its input
 /// to the last argument, so the plumbing is tested without a real encoder.
@@ -24,6 +26,7 @@ esac
     path
 }
 
+#[cfg(unix)]
 fn settings(dir: &std::path::Path) -> EncodeSettings {
     EncodeSettings {
         width: 4,

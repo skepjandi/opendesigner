@@ -142,10 +142,10 @@ mod tests {
 
     #[test]
     fn peaks_and_length_come_from_the_file_when_ffmpeg_is_there_and_are_kept() {
-        let tmp = tempfile::tempdir().unwrap();
-        if od_agent::audio_tools::waveform_for(tmp.path(), "media/missing.wav", 100).is_ok() {
+        if od_media::Ffmpeg::locate().is_err() {
             return;
         }
+        let tmp = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(tmp.path().join("media")).unwrap();
         let spec = od_agent::synth::Spec {
             kind: od_agent::synth::Kind::Hit,
